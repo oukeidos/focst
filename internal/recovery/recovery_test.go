@@ -131,7 +131,7 @@ func TestSessionLog_Validate_Security(t *testing.T) {
 	}
 
 	validLog := &SessionLog{
-		LogVersion:       CurrentLogVersion,
+		LogVersion:       4,
 		InputPath:        "input.srt",
 		OutputPath:       "output.srt", // Relative path (valid)
 		InputHash:        "sha256:dummy",
@@ -237,5 +237,33 @@ func TestPathResolutionForSessionLog(t *testing.T) {
 	outsideOutput := filepath.Join(baseDir, "..", "elsewhere", "out.srt")
 	if _, err := ToRelativeOutputPath(logPath, outsideOutput); err == nil {
 		t.Fatalf("expected ToRelativeOutputPath to reject paths outside log directory")
+	}
+}
+
+func TestRecoveryProviderVersions(t *testing.T) {
+	for _, tc := range []struct {
+		v              int
+		provider, want string
+	}{
+		{0, "", "gemini"}, {4, "", "gemini"}, {4, "local", ""}, {5, "", ""}, {5, "llama.cpp", "local"}, {5, "openrouter", "openrouter"}, {6, "local", ""}, {6, "openrouter", "openrouter"}, {7, "", ""}, {7, "local", "local"}, {7, "gemini", "gemini"}, {7, "openrouter", "openrouter"}, {8, "gemini", ""},
+	} {
+		log := SessionLog{LogVersion: tc.v, Provider: tc.provider, InputPath: "in.srt", OutputPath: "out.srt", InputHash: "sha256:a", SegmentsChecksum: "sha256:b", Model: "gemini-test", ChunkSize: 1, Concurrency: 1, SourceLang: "ja", TargetLang: "ko", FailedChunks: []int{0}, TotalChunks: 1, Status: "Failure"}
+		if tc.v >= 6 {
+			log.RequestSettings = &RequestSettings{SourceEcho: tc.provider == "local"}
+		}
+		err := log.Validate()
+		if tc.want == "" {
+			if err == nil {
+				t.Errorf("accepted v%d/%q", tc.v, tc.provider)
+			}
+			continue
+		}
+		if err != nil || log.Provider != tc.want {
+			t.Errorf("v%d/%q: got %q %v", tc.v, tc.provider, log.Provider, err)
+		}
+		log.PhraseAnchorsPromptVersion = "old"
+		if err := log.Validate(); err == nil || !strings.Contains(err.Error(), "Phrase Anchors") {
+			t.Errorf("legacy artifact dependency: %v", err)
+		}
 	}
 }

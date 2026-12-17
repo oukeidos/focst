@@ -9,15 +9,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/files"
-	"github.com/oukeidos/focst/internal/gemini"
+	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/recovery"
+	"github.com/oukeidos/focst/internal/residue"
 	"github.com/oukeidos/focst/internal/srt"
-	"github.com/oukeidos/focst/internal/translator"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 // RunTranslation executes the full translation pipeline.
@@ -62,6 +65,31 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 			return TranslationResult{}, err
 		}
 	}
+	if cfg.GlossaryPath != "" {
+		if err := files.RejectSymlinkPath(cfg.GlossaryPath); err != nil {
+			return TranslationResult{}, err
+		}
+	}
+	if cfg.SaveGlossaryPath != "" {
+		if err := files.RejectSymlinkPath(cfg.SaveGlossaryPath); err != nil {
+			return TranslationResult{}, err
+		}
+	}
+	if cfg.GlossaryArtifactsDir != "" {
+		if err := files.RejectSymlinkPath(cfg.GlossaryArtifactsDir); err != nil {
+			return TranslationResult{}, err
+		}
+	}
+	if cfg.SaveResidueCandidatesPath != "" {
+		if err := files.RejectSymlinkPath(cfg.SaveResidueCandidatesPath); err != nil {
+			return TranslationResult{}, err
+		}
+	}
+	if cfg.ResidueReportPath != "" {
+		if err := files.RejectSymlinkPath(cfg.ResidueReportPath); err != nil {
+			return TranslationResult{}, err
+		}
+	}
 
 	shouldOverwrite := cfg.Overwrite
 	outputExists := false
@@ -77,71 +105,116 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 		logger.Info("Overwriting output file", "path", cfg.OutputPath)
 	}
 
-	srcLang, ok := language.GetLanguage(cfg.SourceLang)
-	if !ok {
-		return TranslationResult{}, fmt.Errorf("unsupported source language: %s", cfg.SourceLang)
-	}
-	tgtLang, ok := language.GetLanguage(cfg.TargetLang)
-	if !ok {
-		return TranslationResult{}, fmt.Errorf("unsupported target language: %s", cfg.TargetLang)
-	}
-	if srcLang.Code == tgtLang.Code {
-		return TranslationResult{}, fmt.Errorf("source and target languages must be different (%s)", srcLang.Code)
-	}
-
-	// 2. Load and Preprocess
-	segments, err := srt.Load(cfg.InputPath)
+	segments, srcLang, tgtLang, err := loadPreprocessedSegments(cfg)
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("failed to load subtitle file: %w", err)
+		return TranslationResult{}, err
 	}
-	if err := srt.Validate(segments); err != nil {
-		return TranslationResult{}, fmt.Errorf("invalid subtitle file: %w", err)
-	}
-	logger.Info("Loaded and validated subtitles", "count", len(segments), "path", cfg.InputPath)
-
-	if !cfg.NoPreprocess {
-		var idMap []srt.IDMap
-		segments, idMap = srt.PreprocessForPathWithMappingOptions(segments, srcLang.Code, cfg.InputPath, !cfg.NoLangPreprocess)
-		logger.Info("Preprocessing complete", "count", len(segments))
-		if cfg.LogPath != "" && len(idMap) > 0 {
-			if err := writeIDMap(cfg.LogPath, idMap); err != nil {
-				logger.Warn("Failed to write segment ID mapping", "error", err)
-			}
-		}
-	} else {
-		logger.Info("Preprocessing skipped")
-	}
-
 	// 3. Initialize Client & Translator
-	gClient, err := gemini.NewClient(ctx, cfg.APIKey, cfg.Model)
-	if err != nil {
-		return TranslationResult{}, fmt.Errorf("failed to create Gemini client: %w", err)
-	}
-	defer gClient.Close()
 
-	tr, err := translator.NewTranslator(gClient, cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency, cfg.RetryOnLongLines, srcLang, tgtLang)
+	tr, client, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("failed to initialize translator: %w", err)
+		return TranslationResult{}, err
 	}
-	tr.SetPromptCPL(!cfg.NoPromptCPL)
-	if len(cfg.NamesMapping) > 0 {
-		tr.SetNamesMapping(cfg.NamesMapping)
-		logger.Info("Loaded character name mapping", "count", len(cfg.NamesMapping))
+	defer closeClient()
+	var boundaryPlanner chunker.BoundaryPlanner
+	if cfg.SentenceAwareChunks && cfg.ChunkBoundaryPlanner == ChunkBoundaryPlannerLLM {
+		boundaryPlanner = client
+	}
+	tr.SetChunkPlanning(cfg.ChunkPlanOptions(), boundaryPlanner)
+	var glossaryMapping map[string]string
+	effectiveGlossaryPath := cfg.GlossaryPath
+	glossaryChecksum := ""
+	glossaryPromptVersion := ""
+	var generatedGlossary glossary.Artifact
+	var glossaryUsage translation.UsageMetadata
+	if cfg.AutoGlossary {
+		if err := confirmGeneratedGlossaryOverwrite(cfg); err != nil {
+			return TranslationResult{}, err
+		}
+		_, planned, err := chunker.PlanChunks(ctx, segments, cfg.ChunkPlanOptions(), boundaryPlanner)
+		if err != nil {
+			return TranslationResult{}, err
+		}
+		tr.SetChunkPlan(planned)
+		artifact, usage, err := extractGlossaryWithClient(ctx, cfg, client, segments, planned, srcLang, tgtLang)
+		if err != nil {
+			return TranslationResult{}, err
+		}
+		glossaryUsage = usage
+		generatedGlossary = artifact
+		glossaryMapping = glossary.Mapping(artifact.Entries)
+		glossaryPromptVersion = artifact.PromptVersion
+		if cfg.SaveGlossaryPath != "" {
+			if err := glossary.SaveArtifact(cfg.SaveGlossaryPath, artifact); err != nil {
+				return TranslationResult{}, err
+			}
+			checksum, err := glossary.ChecksumFile(cfg.SaveGlossaryPath)
+			if err != nil {
+				return TranslationResult{}, fmt.Errorf("failed to checksum generated glossary: %w", err)
+			}
+			effectiveGlossaryPath = cfg.SaveGlossaryPath
+			glossaryChecksum = checksum
+		}
+		logger.Info("Generated glossary",
+			"event", "glossary_generated",
+			"saved", cfg.SaveGlossaryPath != "",
+			"path", effectiveGlossaryPath,
+			"entries", len(artifact.Entries),
+			"rejected", artifact.RejectedCount,
+			"checksum", glossaryChecksum,
+		)
+	} else if cfg.GlossaryPath != "" {
+		artifact, err := glossary.LoadArtifact(cfg.GlossaryPath)
+		if err != nil {
+			return TranslationResult{}, err
+		}
+		checksum, err := glossary.ChecksumFile(cfg.GlossaryPath)
+		if err != nil {
+			return TranslationResult{}, fmt.Errorf("failed to checksum glossary: %w", err)
+		}
+		glossaryMapping = glossary.Mapping(artifact.Entries)
+		glossaryChecksum = checksum
+		glossaryPromptVersion = artifact.PromptVersion
+		logger.Info("Loaded glossary",
+			"event", "glossary_loaded",
+			"path", cfg.GlossaryPath,
+			"entries", len(artifact.Entries),
+			"checksum", checksum,
+		)
+	}
+	finalMapping := mergeMappings(glossaryMapping, cfg.NamesMapping)
+	glossaryOverrideCount := mappingOverrideCount(glossaryMapping, cfg.NamesMapping)
+	if len(finalMapping) > 0 {
+		tr.SetNamesMapping(finalMapping)
+		logger.Info("Loaded translation mapping", "count", len(finalMapping), "glossary_entries", len(glossaryMapping), "names_entries", len(cfg.NamesMapping), "glossary_overrides", glossaryOverrideCount)
 	}
 
 	// 4. Translate
-	logger.Info("Starting translation", "model", cfg.Model)
+	attrs := []any{"model", cfg.Model, "provider", cfg.Provider, "concurrency", cfg.Concurrency}
+	if cfg.Provider != ProviderGemini {
+		attrs = append(attrs, "max_tokens", cfg.MaxTokens, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout),
+			"sentence_aware_chunks", cfg.SentenceAwareChunks, "chunk_boundary_planner", cfg.ChunkBoundaryPlanner, "min_chunk_size", cfg.MinChunkSize, "max_chunk_size", cfg.MaxChunkSize)
+	}
+	if cfg.Provider == ProviderOpenRouter {
+		attrs = append(attrs, "openrouter_reasoning_enabled", optionalBoolLogValue(cfg.OpenRouterReasoningEnabled),
+			"openrouter_reasoning_effort", cfg.OpenRouterReasoningEffort, "openrouter_reasoning_budget", cfg.OpenRouterReasoningMaxTokens)
+	}
+	logger.Info("Starting translation", attrs...)
 	translated, failed, err := tr.TranslateSRT(ctx, segments, cfg.OnProgress)
 	if err != nil {
-		return TranslationResult{Usage: tr.GetUsage()}, fmt.Errorf("fatal translation error: %w", err)
+		return TranslationResult{Usage: addUsage(glossaryUsage, tr.GetUsage())}, fmt.Errorf("fatal translation error: %w", err)
 	}
 
 	// 5. Handle Results
-	totalChunks := (len(segments) + cfg.ChunkSize - 1) / cfg.ChunkSize
+	chunkPlan := tr.ChunkPlan()
+	totalChunks := len(chunkPlan.Chunks)
+	if totalChunks == 0 {
+		totalChunks = (len(segments) + cfg.ChunkSize - 1) / cfg.ChunkSize
+	}
 	status := translationStatusFromRecovery(recovery.CalculateStatus(len(failed), totalChunks))
 	result := TranslationResult{
 		Status:       status,
-		Usage:        tr.GetUsage(),
+		Usage:        addUsage(glossaryUsage, tr.GetUsage()),
 		FailedChunks: len(failed),
 		TotalChunks:  totalChunks,
 	}
@@ -169,8 +242,66 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 			} else {
 				logger.Info("Post-processing skipped")
 			}
+			if cfg.RepairResidue {
+				artifact, err := residue.Detect(segments, outSegments, residue.DetectOptions{
+					SourceLanguage:   srcLang,
+					TargetLanguage:   tgtLang,
+					SourcePath:       cfg.InputPath,
+					TranslatedPath:   effectiveOutputPath,
+					ScriptSpec:       cfg.ResidueScripts,
+					NoPreprocess:     true,
+					NoLangPreprocess: true,
+				})
+				if err != nil {
+					return result, fmt.Errorf("residue detection failed: %w", err)
+				}
+				if cfg.SaveResidueCandidatesPath != "" {
+					if err := residue.SaveArtifact(cfg.SaveResidueCandidatesPath, artifact); err != nil {
+						return result, err
+					}
+				}
+				var repairRecords []residue.RepairRecord
+				var repairUsage translation.UsageMetadata
+				repairStarted := time.Now()
+				if len(artifact.Candidates) > 0 {
+					repairResult, err := residue.Repair(ctx, client, segments, outSegments, artifact, residue.RepairOptions{
+						SourceLanguage:      srcLang,
+						TargetLanguage:      tgtLang,
+						Model:               cfg.Model,
+						BaseURL:             cfg.BaseURL,
+						MaxTokens:           residue.DefaultRepairMaxTokens,
+						ProtectedRenderings: finalMapping,
+					})
+					if err != nil {
+						return result, fmt.Errorf("residue repair failed: %w", err)
+					}
+					result.Usage = addUsage(result.Usage, repairResult.Usage)
+					repairUsage = repairResult.Usage
+					outSegments = repairResult.Segments
+					repairRecords = repairResult.Records
+				}
+				if cfg.ResidueReportPath != "" {
+					if err := residue.SaveMarkdownReport(cfg.ResidueReportPath, artifact, repairRecords); err != nil {
+						return result, err
+					}
+				}
+				attrs := []any{
+					"event", "residue_repair_completed",
+					"scripts", strings.Join(artifact.Config.SelectedScripts, ","),
+					"candidates", len(artifact.Candidates),
+					"records", len(repairRecords),
+					"candidate_path", cfg.SaveResidueCandidatesPath,
+					"report_path", cfg.ResidueReportPath,
+					"duration_ms", time.Since(repairStarted).Milliseconds(),
+				}
+				attrs = append(attrs, repairUsage.LogAttrs()...)
+				logger.Info("Residue repair completed", attrs...)
+			}
 		} else {
 			logger.Info("Skipping post-processing for partial output")
+			if cfg.RepairResidue {
+				logger.Info("Skipping residue repair for partial output", "event", "residue_repair_skipped", "reason", "partial_output")
+			}
 		}
 
 		if err := srt.Save(effectiveOutputPath, outSegments); err != nil {
@@ -206,34 +337,76 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 				return result, fmt.Errorf("failed to convert names path to relative: %w", err)
 			}
 		}
+		temporaryGlossary := cfg.AutoGlossary && effectiveGlossaryPath == ""
+		if temporaryGlossary {
+			effectiveGlossaryPath = logPath + ".glossary.json"
+			data, err := json.Marshal(generatedGlossary)
+			if err != nil {
+				return result, err
+			}
+			if err := files.AtomicWriteExclusive(effectiveGlossaryPath, data, 0600); err != nil {
+				return result, fmt.Errorf("save recovery glossary: %w", err)
+			}
+			glossaryChecksum, err = glossary.ChecksumFile(effectiveGlossaryPath)
+			if err != nil {
+				return result, err
+			}
+		}
+		relativeGlossaryPath := ""
+		if effectiveGlossaryPath != "" {
+			relativeGlossaryPath, err = recovery.ToRelativeInputPath(logPath, effectiveGlossaryPath)
+			if err != nil {
+				return result, fmt.Errorf("failed to convert glossary path to relative: %w", err)
+			}
+		}
 
 		session := &recovery.SessionLog{
-			LogVersion:        recovery.CurrentLogVersion,
-			InputPath:         relativeInputPath,
-			OutputPath:        relativeOutputPath,
-			InputHash:         inputHash,
-			SegmentsChecksum:  segmentsChecksum,
-			Model:             cfg.Model,
-			NamesPath:         relativeNamesPath,
-			ChunkSize:         cfg.ChunkSize,
-			ContextSize:       cfg.ContextSize,
-			Concurrency:       cfg.Concurrency,
-			NoPreprocess:      cfg.NoPreprocess,
-			NoPostprocess:     cfg.NoPostprocess,
-			NoLangPreprocess:  cfg.NoLangPreprocess,
-			NoLangPostprocess: cfg.NoLangPostprocess,
-			NoPromptCPL:       cfg.NoPromptCPL,
-			SourceLang:        srcLang.Code,
-			TargetLang:        tgtLang.Code,
-			FailedChunks:      failed,
-			TotalChunks:       totalChunks,
-			Status:            string(status),
+			TemporaryGlossary:     temporaryGlossary,
+			NoPromptCPL:           cfg.NoPromptCPL,
+			RetryOnLongLines:      cfg.RetryOnLongLines,
+			LogVersion:            recovery.CurrentLogVersion,
+			InputPath:             relativeInputPath,
+			OutputPath:            relativeOutputPath,
+			InputHash:             inputHash,
+			SegmentsChecksum:      segmentsChecksum,
+			Model:                 cfg.Model,
+			Provider:              cfg.Provider,
+			RequestSettings:       requestSettings(cfg),
+			BaseURL:               cfg.BaseURL,
+			MaxTokens:             cfg.MaxTokens,
+			NamesPath:             relativeNamesPath,
+			GlossaryPath:          relativeGlossaryPath,
+			GlossaryChecksum:      glossaryChecksum,
+			GlossaryPromptVersion: glossaryPromptVersion,
+			GlossaryOverrideCount: glossaryOverrideCount,
+			ChunkSize:             cfg.ChunkSize,
+			ContextSize:           cfg.ContextSize,
+			SentenceAwareChunks:   cfg.SentenceAwareChunks,
+			MinChunkSize:          cfg.MinChunkSize,
+			MaxChunkSize:          cfg.MaxChunkSize,
+			ChunkBoundaryPlanner:  cfg.ChunkBoundaryPlanner,
+			Concurrency:           cfg.Concurrency,
+			NoPreprocess:          cfg.NoPreprocess,
+			NoPostprocess:         cfg.NoPostprocess,
+			NoLangPreprocess:      cfg.NoLangPreprocess,
+			NoLangPostprocess:     cfg.NoLangPostprocess,
+			SourceLang:            srcLang.Code,
+			TargetLang:            tgtLang.Code,
+			FailedChunks:          failed,
+			TotalChunks:           totalChunks,
+			Status:                string(status),
+		}
+		if len(chunkPlan.Chunks) > 0 {
+			session.ChunkPlan = &chunkPlan
 		}
 		if canceled {
 			session.StatusReason = "canceled"
 		}
 		if err := recovery.SaveSessionLog(logPath, session); err != nil {
-			logger.Error("Failed to save recovery log", "error", err)
+			if temporaryGlossary {
+				_ = os.Remove(effectiveGlossaryPath)
+			}
+			return result, fmt.Errorf("failed to save recovery log: %w", err)
 		} else {
 			if status == TranslationStatusPartialSuccess {
 				logger.Warn("Partial success - recovery log saved")
@@ -246,6 +419,64 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 	}
 
 	return result, nil
+}
+
+// loadPreprocessedSegments gives translation and glossary extraction the same
+// input normalization, language checks and segment numbering.
+func loadPreprocessedSegments(cfg Config) ([]srt.Segment, language.Language, language.Language, error) {
+	srcLang, ok := language.GetLanguage(cfg.SourceLang)
+	if !ok {
+		return nil, language.Language{}, language.Language{}, fmt.Errorf("unsupported source language: %s", cfg.SourceLang)
+	}
+	tgtLang, ok := language.GetLanguage(cfg.TargetLang)
+	if !ok {
+		return nil, language.Language{}, language.Language{}, fmt.Errorf("unsupported target language: %s", cfg.TargetLang)
+	}
+	if srcLang.Code == tgtLang.Code {
+		return nil, language.Language{}, language.Language{}, fmt.Errorf("source and target languages must be different (%s)", srcLang.Code)
+	}
+
+	// 2. Load and Preprocess
+	segments, err := srt.Load(cfg.InputPath)
+	if err != nil {
+		return nil, language.Language{}, language.Language{}, fmt.Errorf("failed to load subtitle file: %w", err)
+	}
+	if err := srt.Validate(segments); err != nil {
+		return nil, language.Language{}, language.Language{}, fmt.Errorf("invalid subtitle file: %w", err)
+	}
+	logger.Info("Loaded and validated subtitles", "count", len(segments), "path", cfg.InputPath)
+
+	if !cfg.NoPreprocess {
+		var idMap []srt.IDMap
+		segments, idMap = srt.PreprocessForPathWithMappingOptions(segments, srcLang.Code, cfg.InputPath, !cfg.NoLangPreprocess)
+		logger.Info("Preprocessing complete", "count", len(segments))
+		if cfg.LogPath != "" && len(idMap) > 0 {
+			if err := writeIDMap(cfg.LogPath, idMap); err != nil {
+				logger.Warn("Failed to write segment ID mapping", "error", err)
+			}
+		}
+	} else {
+		logger.Info("Preprocessing skipped")
+	}
+
+	return segments, srcLang, tgtLang, nil
+}
+
+func timeoutLogValue(timeout time.Duration) string {
+	if timeout == 0 {
+		return "unlimited"
+	}
+	return timeout.String()
+}
+
+func optionalBoolLogValue(value *bool) string {
+	if value == nil {
+		return "omitted"
+	}
+	if *value {
+		return "true"
+	}
+	return "false"
 }
 
 func writeIDMap(logPath string, mapping []srt.IDMap) error {
@@ -276,5 +507,55 @@ func writeIDMap(logPath string, mapping []srt.IDMap) error {
 		"mapping_count", len(mapping),
 		"mapping_hash", "sha256:"+hex.EncodeToString(sum[:]),
 	)
+	return nil
+}
+
+func mergeMappings(base, overrides map[string]string) map[string]string {
+	if len(base) == 0 && len(overrides) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(base)+len(overrides))
+	for src, tgt := range base {
+		out[src] = tgt
+	}
+	for src, tgt := range overrides {
+		out[src] = tgt
+	}
+	return out
+}
+
+func mappingOverrideCount(base, overrides map[string]string) int {
+	if len(base) == 0 || len(overrides) == 0 {
+		return 0
+	}
+	count := 0
+	for key := range overrides {
+		if _, ok := base[key]; ok {
+			count++
+		}
+	}
+	return count
+}
+
+func addUsage(a, b translation.UsageMetadata) translation.UsageMetadata {
+	return translation.AddUsage(a, b)
+}
+
+func confirmGeneratedGlossaryOverwrite(cfg Config) error {
+	if cfg.SaveGlossaryPath == "" {
+		return nil
+	}
+	if _, err := os.Stat(cfg.SaveGlossaryPath); err == nil {
+		overwrite := cfg.Overwrite
+		if cfg.OnConfirmOverwrite != nil {
+			overwrite = cfg.OnConfirmOverwrite(cfg.SaveGlossaryPath)
+		}
+		if !overwrite {
+			return fmt.Errorf("glossary output exists: %s", cfg.SaveGlossaryPath)
+		}
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to stat glossary output path: %w", err)
+	}
 	return nil
 }

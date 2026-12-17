@@ -38,11 +38,18 @@ func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, res
 
 	// 3. Translate only failed chunks
 	targetChunks := log.FailedChunks
-	if outputReason != "" {
+	if forceRepair || outputReason != "" {
 		if !forceRepair {
 			return nil, nil, fmt.Errorf("existing output could not be reused (%s). Use --force-repair to ignore existing output and re-translate", outputReason)
 		}
-		totalChunks := (len(segments) + log.ChunkSize - 1) / log.ChunkSize
+		copy(results, segments)
+		totalChunks := log.TotalChunks
+		if log.ChunkPlan != nil {
+			totalChunks = len(log.ChunkPlan.Chunks)
+		}
+		if totalChunks <= 0 {
+			totalChunks = (len(segments) + log.ChunkSize - 1) / log.ChunkSize
+		}
 		targetChunks = make([]int, totalChunks)
 		for i := 0; i < totalChunks; i++ {
 			targetChunks[i] = i
@@ -50,7 +57,7 @@ func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, res
 	}
 
 	translated, newFailedChunks, err := tr.TranslateChunks(ctx, segments, targetChunks, onProgress)
-	if err != nil {
+	if err != nil && len(translated) == 0 {
 		return nil, nil, err
 	}
 
@@ -72,15 +79,36 @@ func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, res
 
 	// Merge newly succeeded segments into our 'results'
 	for chunkIdx := range newlySucceeded {
-		startIdx := chunkIdx * log.ChunkSize
-		endIdx := startIdx + log.ChunkSize
-		if endIdx > len(segments) {
-			endIdx = len(segments)
+		startIdx, endIdx, err := chunkBounds(log, chunkIdx, len(segments))
+		if err != nil {
+			return nil, nil, err
 		}
 		for i := startIdx; i < endIdx; i++ {
 			results[i] = translated[i]
 		}
 	}
 
-	return results, newFailedChunks, nil
+	return results, newFailedChunks, err
+}
+
+func chunkBounds(log *SessionLog, chunkIdx, segmentCount int) (int, int, error) {
+	if log.ChunkPlan != nil {
+		if chunkIdx < 0 || chunkIdx >= len(log.ChunkPlan.Chunks) {
+			return 0, 0, fmt.Errorf("chunk index out of saved plan range: %d", chunkIdx)
+		}
+		chunk := log.ChunkPlan.Chunks[chunkIdx]
+		if chunk.StartIndex < 0 || chunk.EndIndex < chunk.StartIndex || chunk.EndIndex > segmentCount {
+			return 0, 0, fmt.Errorf("invalid saved chunk range for chunk %d: %d..%d", chunkIdx, chunk.StartIndex, chunk.EndIndex)
+		}
+		return chunk.StartIndex, chunk.EndIndex, nil
+	}
+	startIdx := chunkIdx * log.ChunkSize
+	endIdx := startIdx + log.ChunkSize
+	if startIdx < 0 || startIdx > segmentCount {
+		return 0, 0, fmt.Errorf("chunk index out of range: %d", chunkIdx)
+	}
+	if endIdx > segmentCount {
+		endIdx = segmentCount
+	}
+	return startIdx, endIdx, nil
 }

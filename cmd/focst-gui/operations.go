@@ -48,6 +48,7 @@ func (a *focstApp) startTranslation(inputPath string) {
 	// Note: We need to resolve languages here or inside pipeline? Pipeline expects codes/names.
 	// Config has SourceLang/TargetLang strings which pipeline resolves.
 	cfg := pipeline.Config{
+		Provider:          pipeline.ProviderGemini,
 		InputPath:         inputPath,
 		OutputPath:        srt.GenerateOutputPath(inputPath, language.Languages[a.config.TargetLang].Code),
 		APIKey:            apiKey,
@@ -120,6 +121,7 @@ func (a *focstApp) startRepair(logPath string) {
 	}
 
 	cfg := pipeline.Config{
+		Provider:          pipeline.ProviderGemini,
 		LogPath:           logPath,
 		APIKey:            apiKey,
 		RetryOnLongLines:  a.config.RetryOnLongLines,

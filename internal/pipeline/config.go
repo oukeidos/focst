@@ -2,27 +2,65 @@ package pipeline
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
+	"github.com/oukeidos/focst/internal/chunker"
+	"github.com/oukeidos/focst/internal/llamaserver"
+	"github.com/oukeidos/focst/internal/localllm"
+	"github.com/oukeidos/focst/internal/metadata"
+	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/translator"
 )
 
 // Config holds all configuration required for running a translation or repair session.
 type Config struct {
+	RepairOverrides     map[string]bool
+	AllowLegacyRecovery bool
 	// IO Paths
 	InputPath  string
 	OutputPath string
 	LogPath    string // Optional: for JSONL logs in CLI or specific log file in GUI
 
-	// API Configuration
-	APIKey string
-	Model  string
+	RetryOnLongLines, NoPromptCPL bool
+	LlamaServer                   llamaserver.LaunchConfig
+	LlamaManager                  llamaserver.Manager
+	// Provider configuration
+	Provider    string
+	BaseURL     string
+	Model       string
+	MaxTokens   int
+	APIKey      string
+	HTTPReferer string
+	AppTitle    string
+	// OpenRouterReasoningEnabled controls provider-normalized reasoning for
+	// OpenRouter routes. Nil means do not send an explicit enabled value.
+	OpenRouterReasoningEnabled   *bool
+	OpenRouterReasoningEffort    string
+	OpenRouterReasoningMaxTokens int
+	// TranslationTimeout is the per-request timeout for translation calls.
+	// A zero value disables the HTTP client timeout for slow local models.
+	TranslationTimeout time.Duration
+	// Translation retry policy applies only to main translation chunk calls.
+	TranslationRetryAttempts    int
+	TranslationRetryBaseBackoff time.Duration
+	TranslationRetryMaxBackoff  time.Duration
+	TranslationRetryJitter      time.Duration
+	// SourceEcho requires translation responses to include source_text echoes.
+	// The default is false because OpenRouter experiments now use no-echo.
+	SourceEcho bool
+	// DisableSourceEcho is kept for older callers; SourceEcho is the positive
+	// knob for new code.
+	DisableSourceEcho bool
 
 	// Processing Parameters
-	ChunkSize        int
-	ContextSize      int
-	Concurrency      int
-	RetryOnLongLines bool
-	NoPromptCPL      bool
+	ChunkSize            int
+	ContextSize          int
+	Concurrency          int
+	SentenceAwareChunks  bool
+	MinChunkSize         int
+	MaxChunkSize         int
+	ChunkBoundaryPlanner string
 
 	// Flags
 	NoPreprocess      bool
@@ -40,6 +78,23 @@ type Config struct {
 	NamesMapping map[string]string
 	NamesPath    string
 
+	// Generated glossary. AutoGlossary generates a new glossary before
+	// translation; GlossaryPath reuses an existing glossary artifact.
+	AutoGlossary         bool
+	GlossaryPath         string
+	SaveGlossaryPath     string
+	GlossaryArtifactsDir string
+	GlossaryRuns         int
+	GlossaryWindowChunks int
+
+	// Optional source residue repair. This is a narrow cleanup pass that
+	// detects selected source-script residue in the translated output and asks
+	// the selected model to repair only those rows.
+	RepairResidue             bool
+	ResidueScripts            string
+	SaveResidueCandidatesPath string
+	ResidueReportPath         string
+
 	// Callbacks
 	// OnProgress is called with translation progress updates.
 	OnProgress func(translator.TranslationProgress)
@@ -51,10 +106,18 @@ type Config struct {
 }
 
 const (
+	ProviderGemini     = "gemini"
+	ProviderLocal      = "local"
+	ProviderOpenRouter = "openrouter"
+
 	MinConcurrency = 1
 	MaxConcurrency = 20
 	MaxChunkSize   = 200
 	MaxContextSize = 20
+
+	ChunkBoundaryPlannerOff           = "off"
+	ChunkBoundaryPlannerDeterministic = "deterministic"
+	ChunkBoundaryPlannerLLM           = "llm"
 )
 
 func ClampConcurrency(value int) (int, bool) {
@@ -67,9 +130,78 @@ func ClampConcurrency(value int) (int, bool) {
 	return value, false
 }
 
+func NormalizeProviderName(provider string) string {
+	provider = strings.TrimSpace(strings.ToLower(provider))
+	switch provider {
+	case "":
+		return ProviderGemini
+	default:
+		return provider
+	}
+}
+
+func (c Config) RequireSourceEcho() bool {
+	return c.Provider == ProviderLocal || c.SourceEcho && !c.DisableSourceEcho
+}
+
 // Normalize applies safe bounds to config values and returns any adjustments.
 func (c Config) Normalize() (Config, []string) {
 	var notes []string
+	c.Provider = NormalizeProviderName(c.Provider)
+
+	switch c.Provider {
+	case ProviderGemini:
+		if c.Model == "" {
+			c.Model = metadata.DefaultGeminiModel
+		}
+		c.ChunkBoundaryPlanner = ChunkBoundaryPlannerOff
+	case ProviderOpenRouter:
+		if c.BaseURL == "" {
+			c.BaseURL = openrouter.OpenRouterBaseURL
+		}
+		if c.Model == "" {
+			c.Model = openrouter.DefaultModel
+		}
+		if c.MaxTokens <= 0 {
+			c.MaxTokens = openrouter.DefaultMaxTokens
+		}
+	case ProviderLocal:
+		if c.BaseURL == "" {
+			c.BaseURL = localllm.DefaultBaseURL
+		}
+		if c.Model == "" {
+			c.Model = localllm.DefaultModel
+		}
+		if c.MaxTokens <= 0 {
+			c.MaxTokens = localllm.DefaultMaxTokens
+		}
+	}
+	retryPolicy := translator.DefaultRetryPolicy()
+	if c.Provider == ProviderOpenRouter {
+		retryPolicy = translator.OpenRouterRetryPolicy()
+	}
+	if c.TranslationRetryAttempts <= 0 {
+		c.TranslationRetryAttempts = retryPolicy.MaxAttempts
+	}
+	if c.TranslationRetryBaseBackoff <= 0 {
+		c.TranslationRetryBaseBackoff = retryPolicy.BaseBackoff
+	}
+	if c.TranslationRetryMaxBackoff <= 0 {
+		c.TranslationRetryMaxBackoff = retryPolicy.MaxBackoff
+	}
+	if c.TranslationRetryJitter <= 0 {
+		c.TranslationRetryJitter = retryPolicy.Jitter
+	}
+	if c.GlossaryRuns <= 0 {
+		c.GlossaryRuns = 3
+	}
+	if c.GlossaryWindowChunks <= 0 {
+		c.GlossaryWindowChunks = 3
+	}
+	c.OpenRouterReasoningEffort = strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort))
+	if c.ChunkBoundaryPlanner == "" {
+		c.ChunkBoundaryPlanner = ChunkBoundaryPlannerLLM
+	}
 	if clamped, changed := ClampConcurrency(c.Concurrency); changed {
 		notes = append(notes, fmt.Sprintf("concurrency clamped from %d to %d (max %d)", c.Concurrency, clamped, MaxConcurrency))
 		c.Concurrency = clamped
@@ -82,11 +214,44 @@ func (c Config) Normalize() (Config, []string) {
 		notes = append(notes, fmt.Sprintf("context-size clamped from %d to %d (max %d)", c.ContextSize, MaxContextSize, MaxContextSize))
 		c.ContextSize = MaxContextSize
 	}
+	if c.SentenceAwareChunks {
+		if c.MinChunkSize <= 0 {
+			c.MinChunkSize = c.ChunkSize - 10
+			if c.MinChunkSize < 1 {
+				c.MinChunkSize = 1
+			}
+		}
+		if c.MaxChunkSize <= 0 {
+			c.MaxChunkSize = c.ChunkSize + 10
+		}
+	}
+	if c.MaxChunkSize > MaxChunkSize {
+		notes = append(notes, fmt.Sprintf("max-chunk-size clamped from %d to %d (max %d)", c.MaxChunkSize, MaxChunkSize, MaxChunkSize))
+		c.MaxChunkSize = MaxChunkSize
+	}
 	return c, notes
 }
 
 // Validate checks if the configuration is valid.
 func (c Config) Validate() error {
+	provider := NormalizeProviderName(c.Provider)
+	switch provider {
+	case ProviderGemini:
+		if strings.TrimSpace(c.APIKey) == "" {
+			return fmt.Errorf("API key is required")
+		}
+		if c.AutoGlossary || c.GlossaryPath != "" || c.RepairResidue || c.SentenceAwareChunks {
+			return fmt.Errorf("selected feature requires openrouter or local")
+		}
+	case ProviderLocal, ProviderOpenRouter:
+	default:
+		return fmt.Errorf("unsupported provider %q", provider)
+	}
+	if provider == ProviderOpenRouter {
+		if strings.TrimSpace(c.APIKey) == "" {
+			return fmt.Errorf("OpenRouter requires an API key from the keychain, --openrouter-env-file, or %s", openrouter.EnvOpenRouterAPIKey)
+		}
+	}
 	if c.ChunkSize <= 0 {
 		return fmt.Errorf("chunkSize must be greater than 0, got %d", c.ChunkSize)
 	}
@@ -96,17 +261,110 @@ func (c Config) Validate() error {
 	if c.ContextSize < 0 {
 		return fmt.Errorf("contextSize must be 0 or greater, got %d", c.ContextSize)
 	}
-	if c.APIKey == "" {
-		return fmt.Errorf("API key is required")
+	if c.TranslationTimeout < 0 {
+		return fmt.Errorf("translationTimeout must be 0 or greater, got %s", c.TranslationTimeout)
+	}
+	if c.TranslationRetryAttempts <= 0 {
+		return fmt.Errorf("translationRetryAttempts must be greater than 0, got %d", c.TranslationRetryAttempts)
+	}
+	if c.TranslationRetryBaseBackoff <= 0 {
+		return fmt.Errorf("translationRetryBaseBackoff must be greater than 0, got %s", c.TranslationRetryBaseBackoff)
+	}
+	if c.TranslationRetryMaxBackoff <= 0 {
+		return fmt.Errorf("translationRetryMaxBackoff must be greater than 0, got %s", c.TranslationRetryMaxBackoff)
+	}
+	if c.TranslationRetryMaxBackoff < c.TranslationRetryBaseBackoff {
+		return fmt.Errorf("translationRetryMaxBackoff must be >= translationRetryBaseBackoff, got %s < %s", c.TranslationRetryMaxBackoff, c.TranslationRetryBaseBackoff)
+	}
+	if c.TranslationRetryJitter < 0 {
+		return fmt.Errorf("translationRetryJitter must be 0 or greater, got %s", c.TranslationRetryJitter)
+	}
+	if c.OpenRouterReasoningMaxTokens < 0 {
+		return fmt.Errorf("openRouterReasoningMaxTokens must be 0 or greater, got %d", c.OpenRouterReasoningMaxTokens)
+	}
+	if effort := strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort)); effort != "" {
+		switch effort {
+		case "max", "xhigh", "high", "medium", "low", "minimal", "none":
+		default:
+			return fmt.Errorf("invalid OpenRouter reasoning effort %q (supported: max, xhigh, high, medium, low, minimal, none)", effort)
+		}
+	}
+	if c.AutoGlossary && c.GlossaryPath != "" {
+		return fmt.Errorf("--auto-glossary and --glossary-file cannot be used together")
+	}
+	if c.SaveGlossaryPath != "" && !c.AutoGlossary {
+		return fmt.Errorf("--save-glossary requires --auto-glossary")
+	}
+	if c.GlossaryRuns <= 0 {
+		return fmt.Errorf("glossaryRuns must be greater than 0, got %d", c.GlossaryRuns)
+	}
+	if c.GlossaryWindowChunks <= 0 {
+		return fmt.Errorf("glossaryWindowChunks must be greater than 0, got %d", c.GlossaryWindowChunks)
+	}
+	if c.RepairResidue && c.ResidueScripts == "" {
+		return fmt.Errorf("--repair-residue requires --residue-scripts")
+	}
+	if c.SaveResidueCandidatesPath != "" && !c.RepairResidue {
+		return fmt.Errorf("--save-residue-candidates requires --repair-residue")
+	}
+	if c.ResidueReportPath != "" && !c.RepairResidue {
+		return fmt.Errorf("--residue-report requires --repair-residue")
+	}
+	if provider != ProviderGemini && c.BaseURL == "" {
+		return fmt.Errorf("base URL is required")
+	}
+	if c.Model == "" {
+		return fmt.Errorf("model name is required")
+	}
+	if c.SentenceAwareChunks {
+		if c.MinChunkSize <= 0 {
+			return fmt.Errorf("minChunkSize must be greater than 0, got %d", c.MinChunkSize)
+		}
+		if c.MaxChunkSize <= 0 {
+			return fmt.Errorf("maxChunkSize must be greater than 0, got %d", c.MaxChunkSize)
+		}
+		if c.MinChunkSize > c.MaxChunkSize {
+			return fmt.Errorf("minChunkSize must be <= maxChunkSize, got %d > %d", c.MinChunkSize, c.MaxChunkSize)
+		}
+		if c.ChunkSize < c.MinChunkSize || c.ChunkSize > c.MaxChunkSize {
+			return fmt.Errorf("chunkSize must be inside sentence-aware range, got chunkSize=%d range=%d..%d", c.ChunkSize, c.MinChunkSize, c.MaxChunkSize)
+		}
+	}
+	switch c.ChunkBoundaryPlanner {
+	case ChunkBoundaryPlannerOff, ChunkBoundaryPlannerDeterministic, ChunkBoundaryPlannerLLM:
+	default:
+		return fmt.Errorf("invalid chunk boundary planner: %s", c.ChunkBoundaryPlanner)
 	}
 	return nil
+}
+
+func (c Config) OpenRouterReasoningOptions() *openrouter.ReasoningOptions {
+	effort := strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort))
+	if c.OpenRouterReasoningEnabled == nil && effort == "" && c.OpenRouterReasoningMaxTokens <= 0 {
+		return nil
+	}
+	return &openrouter.ReasoningOptions{
+		Enabled:   c.OpenRouterReasoningEnabled,
+		Effort:    effort,
+		MaxTokens: c.OpenRouterReasoningMaxTokens,
+	}
 }
 
 // ValidateRepairRuntime checks only runtime config required for repair.
 // Log-derived settings (chunk/concurrency/context/model/lang) are validated on the session log.
 func (c Config) ValidateRepairRuntime() error {
-	if c.APIKey == "" {
+	if c.Provider != ProviderLocal && strings.TrimSpace(c.APIKey) == "" {
 		return fmt.Errorf("API key is required")
 	}
 	return nil
+}
+
+func (c Config) ChunkPlanOptions() chunker.PlanOptions {
+	return chunker.PlanOptions{
+		NominalSize:         c.ChunkSize,
+		MinSize:             c.MinChunkSize,
+		MaxSize:             c.MaxChunkSize,
+		ContextSize:         c.ContextSize,
+		EnableSentenceAware: c.SentenceAwareChunks && c.ChunkBoundaryPlanner != ChunkBoundaryPlannerOff,
+	}
 }

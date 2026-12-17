@@ -37,7 +37,7 @@ func buildRecoveryLog(t *testing.T, inputPath, outputPath string, noPreprocess b
 	segmentsChecksum := srt.SegmentsChecksumHex(segments)
 
 	return &recovery.SessionLog{
-		LogVersion:       recovery.CurrentLogVersion,
+		LogVersion:       4,
 		InputPath:        filepath.Base(inputPath),
 		OutputPath:       outputPath,
 		InputHash:        inputHash,

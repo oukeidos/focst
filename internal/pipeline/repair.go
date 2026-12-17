@@ -4,25 +4,33 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/files"
-	"github.com/oukeidos/focst/internal/gemini"
+	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/srt"
-	"github.com/oukeidos/focst/internal/translator"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 // RepairResult contains the result of a repair operation.
 type RepairResult struct {
 	Model string
-	Usage gemini.UsageMetadata
+	Usage translation.UsageMetadata
 }
 
 // RunRepair executes the session repair pipeline.
 func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
+	var notes []string
+	cfg, notes = cfg.Normalize()
+	for _, note := range notes {
+		logger.Warn("Config normalized", "detail", note)
+	}
+
 	// 1. Validation & Load Log
 	if cfg.LogPath == "" {
 		return RepairResult{}, fmt.Errorf("log file path is required for repair")
@@ -34,6 +42,9 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	}
 	if err := logFile.Validate(); err != nil {
 		return RepairResult{}, fmt.Errorf("invalid recovery log: %w", err)
+	}
+	if cfg.Provider != logFile.Provider {
+		return RepairResult{}, fmt.Errorf("recovery requires %s mode, use focst repair in the CLI", logFile.Provider)
 	}
 	runtimeLog, err := resolveRuntimeSessionLog(cfg.LogPath, logFile)
 	if err != nil {
@@ -75,36 +86,88 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 		return RepairResult{}, fmt.Errorf("segment checksum mismatch: expected %s, got %s", logFile.SegmentsChecksum, segmentsChecksum)
 	}
 
-	// 2. Setup Client & Translator
-	// Use model from log, but allow API key from config (runtime)
-	gClient, err := gemini.NewClient(ctx, cfg.APIKey, logFile.Model)
-	if err != nil {
-		return RepairResult{}, fmt.Errorf("failed to create Gemini client: %w", err)
+	if runtimeLog.ChunkPlan != nil && runtimeLog.ChunkPlan.Chunks[runtimeLog.TotalChunks-1].EndIndex != len(segments) {
+		return RepairResult{}, fmt.Errorf("chunk plan length differs from input")
 	}
-	defer gClient.Close()
-
+	if runtimeLog.ChunkPlan == nil && runtimeLog.TotalChunks != (len(segments)+runtimeLog.ChunkSize-1)/runtimeLog.ChunkSize {
+		return RepairResult{}, fmt.Errorf("chunk count differs from input")
+	}
+	// 2. Setup Client & Translator
+	// Never send credentials to a URL read from a recovery file. cfg.BaseURL is
+	// the trusted product endpoint (or a caller-injected test endpoint).
+	cfg, err = restoreRequestSettings(cfg, runtimeLog)
+	if err != nil {
+		return RepairResult{}, err
+	}
+	runtimeLog.Model = cfg.Model
+	cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency = runtimeLog.ChunkSize, runtimeLog.ContextSize, runtimeLog.Concurrency
+	cfg.MaxTokens = runtimeLog.MaxTokens
+	cfg.NoPromptCPL = runtimeLog.NoPromptCPL
+	if runtimeLog.LogVersion >= 7 {
+		cfg.RetryOnLongLines = runtimeLog.RetryOnLongLines
+	}
 	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
 	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
-
-	tr, err := translator.NewTranslator(gClient, runtimeLog.ChunkSize, runtimeLog.ContextSize, runtimeLog.Concurrency, cfg.RetryOnLongLines, srcLang, tgtLang)
+	tr, client, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
 	if err != nil {
-		return RepairResult{}, fmt.Errorf("failed to initialize translator: %w", err)
+		return RepairResult{}, err
 	}
-	tr.SetPromptCPL(!runtimeLog.NoPromptCPL)
+	defer closeClient()
+	if runtimeLog.ChunkPlan != nil {
+		tr.SetChunkPlan(*runtimeLog.ChunkPlan)
+	} else if runtimeLog.SentenceAwareChunks {
+		var boundaryPlanner chunker.BoundaryPlanner
+		if runtimeLog.ChunkBoundaryPlanner == ChunkBoundaryPlannerLLM {
+			boundaryPlanner = client
+		}
+		tr.SetChunkPlanning(chunker.PlanOptions{
+			NominalSize:         runtimeLog.ChunkSize,
+			MinSize:             runtimeLog.MinChunkSize,
+			MaxSize:             runtimeLog.MaxChunkSize,
+			ContextSize:         runtimeLog.ContextSize,
+			EnableSentenceAware: runtimeLog.ChunkBoundaryPlanner != ChunkBoundaryPlannerOff,
+		}, boundaryPlanner)
+	}
+	var glossaryMapping map[string]string
+	if runtimeLog.GlossaryPath != "" {
+		sum, err := glossary.ChecksumFile(runtimeLog.GlossaryPath)
+		if err != nil {
+			return RepairResult{}, fmt.Errorf("failed to checksum glossary artifact: %w", err)
+		}
+		if sum != logFile.GlossaryChecksum {
+			return RepairResult{}, fmt.Errorf("glossary artifact checksum mismatch: expected %s, got %s", logFile.GlossaryChecksum, sum)
+		}
+		artifact, err := glossary.LoadArtifact(runtimeLog.GlossaryPath)
+		if err != nil {
+			return RepairResult{}, err
+		}
+		glossaryMapping = glossary.Mapping(artifact.Entries)
+		logger.Info("Loaded local glossary", "count", len(glossaryMapping), "path", runtimeLog.GlossaryPath)
+	}
+	var nameMapping map[string]string
 	if runtimeLog.NamesPath != "" {
 		nameMapping, err := names.LoadMappingFile(runtimeLog.NamesPath, runtimeLog.SourceLang, runtimeLog.TargetLang)
 		if err != nil {
 			return RepairResult{}, fmt.Errorf("failed to load names mapping: %w", err)
 		}
-		tr.SetNamesMapping(nameMapping)
 		logger.Info("Loaded character name mapping", "count", len(nameMapping), "path", runtimeLog.NamesPath)
+	}
+	finalMapping := mergeMappings(glossaryMapping, nameMapping)
+	if len(finalMapping) > 0 {
+		tr.SetNamesMapping(finalMapping)
 	}
 
 	// 3. Repair
 	logger.Info("Starting repair", "model", runtimeLog.Model, "failed_chunks", len(runtimeLog.FailedChunks))
 	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, resolvedOutputPath, cfg.ForceRepair, cfg.OnProgress)
-	if err != nil {
-		return RepairResult{}, fmt.Errorf("repair failed: %w", err)
+	if err != nil && (ctx.Err() == nil || len(translated) == 0) {
+		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair failed: %w", err)
+	}
+
+	// Check the original log before replacing output or updating session state.
+	currentHash, hashErr := recovery.HashFile(cfg.LogPath)
+	if hashErr != nil || currentHash != origHash {
+		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("recovery log changed during repair; output not replaced")
 	}
 
 	// 4. Handle Results
@@ -134,22 +197,96 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 			logger.Warn("Session log content changed; skipping delete", "path", cfg.LogPath)
 		} else if err := os.Remove(cfg.LogPath); err != nil {
 			logger.Warn("Failed to remove session log after success", "path", cfg.LogPath, "error", err)
+		} else if logFile.TemporaryGlossary && runtimeLog.GlossaryPath == filepath.Clean(cfg.LogPath)+".glossary.json" {
+			if sum, err := glossary.ChecksumFile(runtimeLog.GlossaryPath); err == nil && sum == logFile.GlossaryChecksum {
+				if err := os.Remove(runtimeLog.GlossaryPath); err != nil {
+					logger.Warn("Failed to remove temporary glossary", "error", err)
+				}
+			}
 		}
 	} else {
 		status := recovery.CalculateStatus(len(newFailed), logFile.TotalChunks)
 		logger.Info("Repair finished", "status", status)
 
+		// Preserve new successes in partial output before advancing the log.
+		if err := srt.Save(resolvedOutputPath, translated); err != nil {
+			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, err
+		}
+		logFile.LogVersion = recovery.CurrentLogVersion
+		logFile.RetryOnLongLines = cfg.RetryOnLongLines
+		if plan := tr.ChunkPlan(); len(plan.Chunks) > 0 {
+			logFile.ChunkPlan = &plan
+		}
+		logFile.Model = cfg.Model
+		logFile.BaseURL = cfg.BaseURL
+		logFile.RequestSettings = requestSettings(cfg)
+		if ctx.Err() != nil {
+			logFile.StatusReason = "canceled"
+		} else {
+			logFile.StatusReason = ""
+		}
 		logFile.FailedChunks = newFailed
 		logFile.Status = status
-		if err := recovery.SaveSessionLog(cfg.LogPath, logFile); err != nil {
-			logger.Error("Failed to update recovery log", "error", err)
+		if err := recovery.UpdateSessionLog(cfg.LogPath, logFile, origHash); err != nil {
+			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("failed to update recovery log: %w", err)
 		} else {
 			logger.Warn("Partial repair - session log updated", "path", cfg.LogPath)
+		}
+		if ctx.Err() != nil {
+			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, ctx.Err()
 		}
 		return RepairResult{Model: runtimeLog.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair finished with %d failed chunks", len(newFailed))
 	}
 
 	return RepairResult{Model: runtimeLog.Model, Usage: tr.GetUsage()}, nil
+}
+
+func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error) {
+	if !cfg.RepairOverrides["model"] {
+		cfg.Model = log.Model
+	}
+	r := log.RequestSettings
+	if r == nil {
+		if log.LogVersion == 4 || log.LogVersion == 5 && log.Provider == "local" {
+			return cfg, nil
+		}
+		if log.LogVersion >= 6 {
+			return cfg, fmt.Errorf("recovery log has no request_settings")
+		}
+		if !cfg.AllowLegacyRecovery {
+			return cfg, fmt.Errorf("legacy OpenRouter log omits reasoning and source-echo settings; review them and pass --legacy-log-defaults to use current settings")
+		}
+		logger.Warn("Legacy log: using current request settings for controls absent from log")
+		return cfg, nil
+	}
+	if !cfg.RepairOverrides["openrouter-reasoning-enabled"] {
+		cfg.OpenRouterReasoningEnabled = nil
+		if r.Reasoning != nil {
+			cfg.OpenRouterReasoningEnabled = r.Reasoning.Enabled
+		}
+	}
+	if !cfg.RepairOverrides["reasoning-effort"] {
+		cfg.OpenRouterReasoningEffort = ""
+		if r.Reasoning != nil {
+			cfg.OpenRouterReasoningEffort = r.Reasoning.Effort
+		}
+	}
+	if !cfg.RepairOverrides["openrouter-reasoning-max-tokens"] {
+		cfg.OpenRouterReasoningMaxTokens = 0
+		if r.Reasoning != nil {
+			cfg.OpenRouterReasoningMaxTokens = r.Reasoning.MaxTokens
+		}
+	}
+	cfg.SourceEcho = r.SourceEcho
+	cfg.DisableSourceEcho = !r.SourceEcho
+	if !cfg.RepairOverrides["translation-timeout"] {
+		cfg.TranslationTimeout = r.TranslationTimeout
+	}
+	cfg.TranslationRetryAttempts = r.RetryAttempts
+	cfg.TranslationRetryBaseBackoff = r.RetryBaseBackoff
+	cfg.TranslationRetryMaxBackoff = r.RetryMaxBackoff
+	cfg.TranslationRetryJitter = r.RetryJitter
+	return cfg, nil
 }
 
 func resolveRuntimeSessionLog(logPath string, logFile *recovery.SessionLog) (recovery.SessionLog, error) {
@@ -167,6 +304,12 @@ func resolveRuntimeSessionLog(logPath string, logFile *recovery.SessionLog) (rec
 		}
 		runtimeLog.NamesPath = resolvedNamesPath
 	}
-
+	if logFile.GlossaryPath != "" {
+		resolvedGlossaryPath := recovery.ResolveInputPath(logPath, logFile.GlossaryPath)
+		if _, err := os.Stat(resolvedGlossaryPath); err != nil {
+			return recovery.SessionLog{}, fmt.Errorf("invalid recovery log: glossary_path not found: %s", logFile.GlossaryPath)
+		}
+		runtimeLog.GlossaryPath = resolvedGlossaryPath
+	}
 	return runtimeLog, nil
 }

@@ -1,6 +1,6 @@
 package pipeline
 
-import "github.com/oukeidos/focst/internal/gemini"
+import "github.com/oukeidos/focst/internal/translation"
 
 // TranslationStatus is the terminal state of a translation run.
 type TranslationStatus string
@@ -17,7 +17,7 @@ type TranslationResult struct {
 	Status          TranslationStatus
 	RecoveryLogPath string
 	OutputPath      string
-	Usage           gemini.UsageMetadata
+	Usage           translation.UsageMetadata
 	FailedChunks    int
 	TotalChunks     int
 }

@@ -9,46 +9,110 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/language"
+	"github.com/oukeidos/focst/internal/openrouter"
 )
 
 // SessionLog stores the state of a translation session for later repair.
-type SessionLog struct {
-	LogVersion        int    `json:"log_version"`
-	InputPath         string `json:"input_path"`
-	OutputPath        string `json:"output_path"`
-	InputHash         string `json:"input_hash"`
-	SegmentsChecksum  string `json:"segments_checksum"`
-	Model             string `json:"model"`
-	NamesPath         string `json:"names_path,omitempty"`
-	ChunkSize         int    `json:"chunk_size"`
-	ContextSize       int    `json:"context_size"`
-	Concurrency       int    `json:"concurrency"`
-	NoPreprocess      bool   `json:"no_preprocess"`
-	NoPostprocess     bool   `json:"no_postprocess"`
-	NoLangPreprocess  bool   `json:"no_lang_preprocess"`
-	NoLangPostprocess bool   `json:"no_lang_postprocess"`
-	NoPromptCPL       bool   `json:"no_prompt_cpl"`
-	SourceLang        string `json:"source_lang"`
-	TargetLang        string `json:"target_lang"`
-	FailedChunks      []int  `json:"failed_chunks"`
-	TotalChunks       int    `json:"total_chunks"`
-	Status            string `json:"status"` // "Success", "Partial Success", "Failure"
-	StatusReason      string `json:"status_reason,omitempty"`
+// RequestSettings contains replayable request controls, never credentials.
+type RequestSettings struct {
+	Reasoning          *openrouter.ReasoningOptions `json:"reasoning,omitempty"`
+	SourceEcho         bool                         `json:"source_echo"`
+	TranslationTimeout time.Duration                `json:"translation_timeout_ns"`
+	RetryAttempts      int                          `json:"retry_attempts"`
+	RetryBaseBackoff   time.Duration                `json:"retry_base_backoff_ns"`
+	RetryMaxBackoff    time.Duration                `json:"retry_max_backoff_ns"`
+	RetryJitter        time.Duration                `json:"retry_jitter_ns"`
 }
 
-const CurrentLogVersion = 4
+type SessionLog struct {
+	NoPromptCPL       bool             `json:"no_prompt_cpl,omitempty"`
+	RetryOnLongLines  bool             `json:"retry_on_long_lines,omitempty"`
+	TemporaryGlossary bool             `json:"temporary_glossary,omitempty"`
+	RequestSettings   *RequestSettings `json:"request_settings,omitempty"`
+
+	LogVersion                 int                `json:"log_version"`
+	InputPath                  string             `json:"input_path"`
+	OutputPath                 string             `json:"output_path"`
+	InputHash                  string             `json:"input_hash"`
+	SegmentsChecksum           string             `json:"segments_checksum"`
+	Model                      string             `json:"model"`
+	Provider                   string             `json:"provider"`
+	BaseURL                    string             `json:"base_url"`
+	MaxTokens                  int                `json:"max_tokens"`
+	NamesPath                  string             `json:"names_path,omitempty"`
+	GlossaryPath               string             `json:"glossary_path,omitempty"`
+	GlossaryChecksum           string             `json:"glossary_checksum,omitempty"`
+	GlossaryPromptVersion      string             `json:"glossary_prompt_version,omitempty"`
+	GlossaryOverrideCount      int                `json:"glossary_override_count,omitempty"`
+	PhraseAnchorsPath          string             `json:"phrase_anchors_path,omitempty"`
+	PhraseAnchorsChecksum      string             `json:"phrase_anchors_checksum,omitempty"`
+	PhraseAnchorsPromptVersion string             `json:"phrase_anchors_prompt_version,omitempty"`
+	PhraseAnchorsEntryCount    int                `json:"phrase_anchors_entry_count,omitempty"`
+	ChunkSize                  int                `json:"chunk_size"`
+	ContextSize                int                `json:"context_size"`
+	SentenceAwareChunks        bool               `json:"sentence_aware_chunks,omitempty"`
+	MinChunkSize               int                `json:"min_chunk_size,omitempty"`
+	MaxChunkSize               int                `json:"max_chunk_size,omitempty"`
+	ChunkBoundaryPlanner       string             `json:"chunk_boundary_planner,omitempty"`
+	ChunkPlan                  *chunker.ChunkPlan `json:"chunk_plan,omitempty"`
+	Concurrency                int                `json:"concurrency"`
+	NoPreprocess               bool               `json:"no_preprocess"`
+	NoPostprocess              bool               `json:"no_postprocess"`
+	NoLangPreprocess           bool               `json:"no_lang_preprocess"`
+	NoLangPostprocess          bool               `json:"no_lang_postprocess"`
+	SourceLang                 string             `json:"source_lang"`
+	TargetLang                 string             `json:"target_lang"`
+	FailedChunks               []int              `json:"failed_chunks"`
+	TotalChunks                int                `json:"total_chunks"`
+	Status                     string             `json:"status"` // "Success", "Partial Success", "Failure"
+	StatusReason               string             `json:"status_reason,omitempty"`
+}
+
+const CurrentLogVersion = 7
 
 // Validate checks if the session log is consistent and safe to resume.
 func (log *SessionLog) Validate() error {
-	if log.LogVersion == 0 {
-		log.LogVersion = CurrentLogVersion
-	}
-	if log.LogVersion != CurrentLogVersion {
+	switch log.LogVersion {
+	case 0, 4:
+		ambiguous := log.LogVersion == 0 && !strings.HasPrefix(log.Model, "gemini-")
+		if ambiguous || (log.Provider != "" && log.Provider != "gemini") || log.BaseURL != "" ||
+			log.RequestSettings != nil || log.ChunkPlan != nil || log.SentenceAwareChunks || log.GlossaryPath != "" {
+			return fmt.Errorf("ambiguous legacy Gemini log")
+		}
+		log.LogVersion = 4
+		log.Provider = "gemini"
+	case 5:
+		if log.Provider == "llama.cpp" {
+			log.Provider = "local"
+		}
+		if log.Provider != "local" && log.Provider != "openrouter" {
+			return fmt.Errorf("ambiguous v5 provider %q", log.Provider)
+		}
+	case 6:
+		if log.Provider != "openrouter" {
+			return fmt.Errorf("unsupported log_version 6 for provider %q", log.Provider)
+		}
+	case CurrentLogVersion:
+		if log.Provider != "gemini" && log.Provider != "openrouter" && log.Provider != "local" {
+			return fmt.Errorf("unknown recovery provider %q", log.Provider)
+		}
+	default:
 		return fmt.Errorf("unsupported log_version: %d", log.LogVersion)
+	}
+	if log.Provider == "gemini" && (log.SentenceAwareChunks || log.GlossaryPath != "") {
+		return fmt.Errorf("invalid Gemini recovery settings")
+	}
+	if log.LogVersion >= 6 && log.RequestSettings == nil {
+		return fmt.Errorf("recovery log has no request_settings")
+	}
+	if log.PhraseAnchorsPath != "" || log.PhraseAnchorsChecksum != "" || log.PhraseAnchorsPromptVersion != "" || log.PhraseAnchorsEntryCount != 0 {
+		return fmt.Errorf("log requires removed Phrase Anchors; finish in the original edition or translate again")
 	}
 	if log.InputPath == "" {
 		return fmt.Errorf("input_path is empty")
@@ -73,6 +137,17 @@ func (log *SessionLog) Validate() error {
 			return fmt.Errorf("names_path must be relative, not absolute: %s", log.NamesPath)
 		}
 	}
+	if log.GlossaryPath != "" {
+		if filepath.IsAbs(log.GlossaryPath) {
+			return fmt.Errorf("glossary_path must be relative, not absolute: %s", log.GlossaryPath)
+		}
+		if log.GlossaryChecksum == "" {
+			return fmt.Errorf("glossary_checksum is required when glossary_path is set")
+		}
+		if !strings.HasPrefix(log.GlossaryChecksum, "sha256:") {
+			return fmt.Errorf("invalid glossary_checksum: %s", log.GlossaryChecksum)
+		}
+	}
 	if log.InputHash == "" {
 		return fmt.Errorf("input_hash is empty")
 	}
@@ -85,17 +160,60 @@ func (log *SessionLog) Validate() error {
 	if !strings.HasPrefix(log.SegmentsChecksum, "sha256:") {
 		return fmt.Errorf("invalid segments_checksum: %s", log.SegmentsChecksum)
 	}
-	if log.ChunkSize <= 0 {
+	if log.ChunkSize <= 0 || log.ChunkSize > 200 {
 		return fmt.Errorf("invalid chunk_size: %d", log.ChunkSize)
 	}
-	if log.Concurrency <= 0 {
+	if log.Concurrency <= 0 || log.Concurrency > 20 {
 		return fmt.Errorf("invalid concurrency: %d", log.Concurrency)
 	}
-	if log.ContextSize < 0 {
+	if log.ContextSize < 0 || log.ContextSize > 20 {
 		return fmt.Errorf("invalid context_size: %d", log.ContextSize)
+	}
+	if log.SentenceAwareChunks {
+		if log.MinChunkSize <= 0 {
+			return fmt.Errorf("invalid min_chunk_size: %d", log.MinChunkSize)
+		}
+		if log.MaxChunkSize <= 0 {
+			return fmt.Errorf("invalid max_chunk_size: %d", log.MaxChunkSize)
+		}
+		if log.MinChunkSize > log.MaxChunkSize {
+			return fmt.Errorf("invalid chunk range: min_chunk_size %d > max_chunk_size %d", log.MinChunkSize, log.MaxChunkSize)
+		}
+		if log.ChunkBoundaryPlanner == "local-llm" {
+			log.ChunkBoundaryPlanner = "llm"
+		}
+		if log.ChunkBoundaryPlanner == "" {
+			log.ChunkBoundaryPlanner = "llm"
+		}
+		switch log.ChunkBoundaryPlanner {
+		case "off", "deterministic", "llm":
+		default:
+			return fmt.Errorf("invalid chunk_boundary_planner: %s", log.ChunkBoundaryPlanner)
+		}
+		if log.ChunkPlan == nil {
+			return fmt.Errorf("chunk_plan is required for sentence-aware repair")
+		}
 	}
 	if log.TotalChunks <= 0 {
 		return fmt.Errorf("invalid total_chunks: %d", log.TotalChunks)
+	}
+	if log.ChunkPlan != nil && len(log.ChunkPlan.Chunks) != log.TotalChunks {
+		return fmt.Errorf("chunk_plan length mismatch: expected %d, got %d", log.TotalChunks, len(log.ChunkPlan.Chunks))
+	}
+	if log.ChunkPlan != nil {
+		expectedStart := 0
+		for i, chunk := range log.ChunkPlan.Chunks {
+			if chunk.Index != i {
+				return fmt.Errorf("chunk_plan index mismatch at %d: got %d", i, chunk.Index)
+			}
+			if chunk.StartIndex != expectedStart {
+				return fmt.Errorf("chunk_plan start mismatch at %d: got %d, want %d", i, chunk.StartIndex, expectedStart)
+			}
+			if chunk.EndIndex <= chunk.StartIndex {
+				return fmt.Errorf("chunk_plan empty or invalid range at %d: %d..%d", i, chunk.StartIndex, chunk.EndIndex)
+			}
+			expectedStart = chunk.EndIndex
+		}
 	}
 	if len(log.FailedChunks) == 0 {
 		return fmt.Errorf("failed_chunks list is empty")
@@ -113,6 +231,9 @@ func (log *SessionLog) Validate() error {
 	}
 	if log.Model == "" {
 		return fmt.Errorf("model name is empty")
+	}
+	if log.MaxTokens <= 0 {
+		log.MaxTokens = openrouter.DefaultMaxTokens
 	}
 	if log.Status == "" {
 		return fmt.Errorf("session status is empty")
@@ -187,9 +308,6 @@ func LoadSessionLog(path string) (*SessionLog, error) {
 	if err := json.Unmarshal(data, &log); err != nil {
 		return nil, err
 	}
-	if log.LogVersion == 0 {
-		log.LogVersion = CurrentLogVersion
-	}
 	return &log, nil
 }
 
@@ -202,9 +320,6 @@ func LoadSessionLogWithHash(path string) (*SessionLog, [32]byte, error) {
 	var log SessionLog
 	if err := json.Unmarshal(data, &log); err != nil {
 		return nil, [32]byte{}, err
-	}
-	if log.LogVersion == 0 {
-		log.LogVersion = CurrentLogVersion
 	}
 	return &log, sha256.Sum256(data), nil
 }
@@ -297,4 +412,23 @@ func toRelativePath(logPath, targetPath string) (string, error) {
 		return "", err
 	}
 	return rel, nil
+}
+
+// UpdateSessionLog replaces an existing session only if its content still matches.
+func UpdateSessionLog(path string, log *SessionLog, expectedHash [32]byte) error {
+	if err := files.RejectSymlinkPath(path); err != nil {
+		return err
+	}
+	hash, err := HashFile(path)
+	if err != nil {
+		return err
+	}
+	if hash != expectedHash {
+		return fmt.Errorf("session log changed during repair")
+	}
+	data, err := json.MarshalIndent(log, "", "  ")
+	if err != nil {
+		return err
+	}
+	return files.AtomicWrite(path, append(data, '\n'), 0600)
 }
