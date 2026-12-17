@@ -79,15 +79,13 @@ func resolveCloudSettings(cmd *cobra.Command, o *modeOptions, forNames bool, con
 	c := pipeline.Config{Provider: pipeline.ProviderOpenRouter, BaseURL: openrouter.OpenRouterBaseURL}
 	saved := config.OpenRouter
 	var err error
-	c.Model = o.modelName
-	if !flagChanged(cmd, "model") {
-		c.Model = saved.Model
-		if forNames {
-			c.Model = saved.NamesModel
-		}
+	savedModel, defaultModel := saved.Model, openrouter.DefaultModel
+	if forNames {
+		savedModel, defaultModel = saved.NamesModel, metadata.DefaultOpenRouterNamesModel
 	}
-	if strings.TrimSpace(c.Model) == "" {
-		c.Model = openrouter.DefaultModel
+	c.Model = firstNonempty(savedModel, defaultModel)
+	if flagChanged(cmd, "model") {
+		c.Model = firstNonempty(o.modelName, defaultModel)
 	}
 	c.OpenRouterReasoningEffort = o.openRouterReasoningEffort
 	if !flagChanged(cmd, "reasoning-effort") {

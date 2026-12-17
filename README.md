@@ -71,8 +71,11 @@ Choose a translation mode and configure only the services you use.
 
 The GUI uses its own settings and always translates with Gemini, even when
 the CLI default is Local. Name extraction is a separate web search. It uses
-OpenAI in the GUI and by default in the CLI. The CLI also supports
-`names --service openrouter`. Applying an existing `--names` file requires no search.
+OpenAI (`gpt-6.2-sol`) in the GUI and by default in the CLI. The CLI also supports
+`names --service openrouter`, which defaults to `openai/gpt-6.2-sol`. Override
+the OpenRouter search model with `--model` or save it with
+`focst config set names-model MODEL_ID --mode openrouter`. This leaves the
+translation model unchanged. Applying an existing `--names` file requires no search.
 
 ### GUI Setup (Recommended for beginners)
 
@@ -178,7 +181,7 @@ over. FoCST leaves both older editions' settings and keychain records alone.
 
 ```bash
 focst translate input.srt output.srt --mode openrouter --reasoning-effort medium
-focst input.srt output.srt --mode local --llama-base-url http://127.0.0.1:8080/v1
+focst input.srt output.srt --mode local --llama-base-url http://127.0.0.1:9931/v1
 focst config set model my-model-alias --mode local
 focst config set mode local
 focst config show
@@ -192,9 +195,14 @@ The same precedence applies to `--model`. An invalid mode or a failed request
 never switches services. CLI preferences live in `focst/cli.json` under the
 OS user configuration directory. Run `focst config set --help` for available keys.
 
+The GUI lists `gemini-4-hydrogen` (default), `gemini-4-neon` and
+`gemini-4-carbon`. Saved GUI selections outside this list reset to Hydrogen. The CLI accepts
+any Gemini model ID via `--model` or `focst config set model MODEL_ID --mode gemini`.
+It reports token usage without a cost estimate for models outside this list.
+
 ### Local server
 
-The default endpoint is `http://127.0.0.1:8080/v1`. Use `--model` to match
+The default endpoint is `http://127.0.0.1:9931/v1`. Use `--model` to match
 the alias exposed by the server. Choose a trusted endpoint because it receives
 subtitle text. Local translation, glossary extraction and residue repair use that
 endpoint without looking up cloud credentials. To have FoCST start the server
@@ -207,7 +215,9 @@ focst input.srt output.srt --mode local --llama-server-mode start \
 ```
 
 FoCST stops the process it started unless you specify `--keep-llama-server`.
-An externally managed server stays running.
+An externally managed server stays running. For a different port, use
+`--llama-base-url http://127.0.0.1:8080/v1` with an existing server or
+`--llama-port 8080` with `--llama-server-mode start`.
 
 ### Glossaries, names and untranslated text
 
@@ -330,22 +340,20 @@ The GUI requires CGO and Fyne system dependencies for your OS.
 - Full third-party license texts: `third_party_licenses/`.
 - The CLI also provides `focst licenses` and `focst disclaimer`.
 
-### Model pricing reference (2026-10-16)
+### Model pricing reference
 
-Standard USD per million input/output tokens, excluding cache and tool charges:
+Standard USD per million input/output tokens, excluding cache and tool charges.
+Rates updated on 2026-12-17.
 
 | Model | Input | Output |
 | --- | ---: | ---: |
-| Gemini 3.8 Flash | $0.75 | $3.75 |
-| Gemini 3.5 Flash-Lite | $0.30 | $2.50 |
-| Gemini 3.1 Pro Preview | $2.00 | $12.00 |
-| Gemini 4 Argon | $2.00 | $10.00 |
-| GPT-6.1 Sol (character names) | $2.00 | $10.00 |
+| Gemini 4 Hydrogen (default) | $1.50 | $7.50 |
+| Gemini 4 Neon | $3.00 | $15.00 |
+| Gemini 4 Carbon | $4.00 | $20.00 |
+| GPT-6.2 Sol (character names) | $2.00 | $10.00 |
 
-Gemini 3.8 Flash promotional rates end 2026-12-31 (then $1.50/$7.50).
-Argon promotional rates end 2026-11-30 (then $4.00/$20.00); a paid API tier is required.
-Prices are embedded estimates as of the date above; future rate changes require an update.
-The Pro rates shown apply to prompts up to 200K tokens; GPT rates apply up to 272K input tokens.
+Neon and Carbon require a paid API tier. Embedded prices require a FoCST update when provider rates change.
+GPT rates apply up to 272K input tokens.
 Reasoning tokens are billed as output. Long-context, cache, and tool charges can differ.
 See [Google pricing](https://ai.google.dev/gemini-api/docs/pricing) and
 [OpenAI pricing](https://developers.openai.com/api/docs/pricing).

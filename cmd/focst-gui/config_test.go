@@ -8,29 +8,15 @@ func TestNormalizeGeminiModel(t *testing.T) {
 		input string
 		want  string
 	}{
-		{
-			name:  "empty uses default",
-			input: "",
-			want:  defaultGUIModel,
-		},
-		{
-			name:  "saved flash model kept",
-			input: "gemini-3.8-flash",
-			want:  "gemini-3.8-flash",
-		},
-		{
-			name:  "flash lite model kept",
-			input: "gemini-3.5-flash-lite",
-			want:  "gemini-3.5-flash-lite",
-		},
-		{name: "carbon model kept", input: "gemini-4-carbon", want: "gemini-4-carbon"},
-		{name: "argon model kept", input: "gemini-4-argon", want: "gemini-4-argon"},
+		{name: "empty uses hydrogen", input: "", want: "gemini-4-hydrogen"},
+		{name: "hydrogen kept", input: "gemini-4-hydrogen", want: "gemini-4-hydrogen"},
+		{name: "neon kept", input: "gemini-4-neon", want: "gemini-4-neon"},
+		{name: "carbon kept", input: "gemini-4-carbon", want: "gemini-4-carbon"},
+		{name: "argon falls back", input: "gemini-4-argon", want: defaultGUIModel},
+		{name: "flash falls back", input: "gemini-3.8-flash", want: defaultGUIModel},
+		{name: "flash lite falls back", input: "gemini-3.5-flash-lite", want: defaultGUIModel},
+		{name: "pro falls back", input: "gemini-3.1-pro-preview", want: defaultGUIModel},
 		{name: "old flash migrates", input: "gemini-3.7-flash", want: defaultGUIModel},
-		{
-			name:  "pro model kept",
-			input: "gemini-3.1-pro-preview",
-			want:  "gemini-3.1-pro-preview",
-		},
 		{
 			name:  "removed flash preview falls back",
 			input: "gemini-3-flash-preview",

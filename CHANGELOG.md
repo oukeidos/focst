@@ -2,59 +2,54 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-17
 
 - Added OpenRouter and llama.cpp translation to the FoCST CLI. Gemini remains the default and the only GUI translation mode.
+- Updated the GUI model list and built-in Gemini pricing to Gemini 4 Hydrogen (default), Neon and Carbon. The CLI still accepts custom model IDs.
 - Added independent CLI preferences, OpenRouter credentials and optional OpenRouter web search for character names.
+- Set GPT-6.2 Sol as the default for character name extraction through OpenAI and OpenRouter.
+- Changed the default llama.cpp port from 8080 to 9931 for both external and FoCST-managed servers.
 - Shared subtitle processing and recovery across modes. Added sentence-aware chunks, glossary generation and source-script residue detection and repair for OpenRouter and Local.
 - Added v7 recovery logs with compatibility for Gemini v4, Local v5 and OpenRouter v5/v6. See the README for migration and legacy settings.
 - Retired the separate editions' Phrase Anchors and Post-polish workflows. Standard subtitle postprocessing remains available.
 
 ## [0.1.7] - 2026-11-15
 
-### Changed
 - Added Gemini 4 Carbon and Hydrogen support and made Hydrogen the default translation model in the CLI and GUI.
 
 ## [0.1.6] - 2026-10-16
 
-### Changed
 - Default Gemini translation to `gemini-3.8-flash`; retain Flash-Lite and 3.1 Pro, and add `gemini-4-argon`.
 - Update character-name extraction to `gpt-6.1-sol` and refresh model pricing.
 - Migrate Gemini to `google.golang.org/genai`, preserving JSON output, usage reporting, and application-managed retries.
 
 ## [0.1.5] - 2026-09-01
 
-### Changed
 - Added SRT/VTT text entity normalization.
 - Updated supported Gemini models, defaults, and pricing.
 - Changed the character-name extraction model from `gpt-5.2` to `gpt-5.6-sol`.
 
 ## [0.1.4] - 2026-02-27
 
-### Changed
 - Removed `gemini-3-pro-preview` support from embedded Gemini model metadata.
 - Added GUI config fallback: if a saved model is no longer supported, it is reset to `gemini-3-flash-preview`.
 
 ## [0.1.3] - 2026-02-20
 
-### Changed
 - Removed the example text from the names extractor prompt.
 - Added `gemini-3.1-pro-preview` to the embedded Gemini model metadata (GUI model list and CLI cost lookup).
 
 ## [0.1.2] - 2026-02-18
 
-### Changed
 - Added a system prompt rule: `Do NOT use "/" as a line-break substitute in subtitle text.`
 
 ## [0.1.1] - 2026-02-17
 
-### Changed
 - Added VTT-specific preprocessing that merges consecutive segments with identical start/end timestamps into a single multi-line segment in source order.
 - Extended Japanese preprocessing to remove text inside fullwidth brackets `（）` and `［］` (same behavior as `()` and `[]`).
 - Updated `README.md` installation guide to refer to the Windows installer as EXE (not MSI).
 
 ## [0.1.0] - 2026-02-07
 
-### Added
 - focst initial release.
 - focst-gui initial release.

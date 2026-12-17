@@ -105,9 +105,54 @@ func TestRejectOptionsBeforeAuth(t *testing.T) {
 	}
 }
 
-type mockGeminiTransport func(*http.Request) (*http.Response, error)
+type mockAPITransport func(*http.Request) (*http.Response, error)
 
-func (f mockGeminiTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f mockAPITransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestNamesOpenAIModel(t *testing.T) {
+	dir := isolateCLI(t)
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockAPITransport(func(r *http.Request) (*http.Response, error) {
+		var req struct {
+			Model string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return nil, err
+		}
+		if r.URL.Path != "/v1/responses" || req.Model != "gpt-6.2-sol" {
+			t.Errorf("unexpected names request: %s %s", r.URL.Path, req.Model)
+		}
+		payload := `{"status":"completed","output":[{"type":"web_search_call","status":"completed"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"characters\":[{\"ja\":\"花\",\"ko\":\"하나\"}]}"}]}]}`
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload))}, nil
+	})})()
+	mustCLI(t, "names", filepath.Join(dir, "names.json"), "--title", "Example", "--env-only")
+}
+
+func TestOpenRouterNamesModelSelection(t *testing.T) {
+	var saved userconfig.Config
+	check := func(forNames bool, want string, args ...string) {
+		t.Helper()
+		cmd := newNamesCmd()
+		var opts modeOptions
+		cmd.ResetFlags()
+		addProviderFlags(cmd, &opts)
+		if err := cmd.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := resolveCloudSettings(cmd, &opts, forNames, saved)
+		if err != nil || cfg.Model != want {
+			t.Fatalf("model = %q, want %q, err = %v", cfg.Model, want, err)
+		}
+	}
+	check(false, "openai/gpt-5.6-sol")
+	check(true, "openai/gpt-6.2-sol")
+	saved.OpenRouter.Model = "custom/translation"
+	check(true, "openai/gpt-6.2-sol")
+	saved.OpenRouter.NamesModel = "custom/names"
+	check(true, "custom/names")
+	check(true, "custom/override", "--model", "custom/override")
+	check(false, "custom/translation")
+}
 
 func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 	dir := isolateCLI(t)
@@ -117,9 +162,10 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockGeminiTransport(func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		if !strings.Contains(r.URL.Path, "gemini-4-hydrogen") {
+	wantModels := []string{"gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-custom-saved", "gemini-custom-once"}
+	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockAPITransport(func(r *http.Request) (*http.Response, error) {
+		i := int(calls.Add(1)) - 1
+		if i >= len(wantModels) || !strings.HasSuffix(r.URL.Path, "/models/"+wantModels[i]+":generateContent") {
 			t.Errorf("unexpected model %s", r.URL.Path)
 		}
 		var body struct {
@@ -136,11 +182,18 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 		payload := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":%q}]},"finishReason":"STOP"}]}`, content)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload)), Request: r}, nil
 	})})()
-	for i := range 2 {
+	for i := range wantModels {
 		out := filepath.Join(dir, fmt.Sprintf("out%d.srt", i))
 		args := []string{input, out, "--env-only", "--no-preprocess", "--no-postprocess", "--concurrency", "1"}
-		if i == 1 {
+		switch i {
+		case 1:
 			mustCLI(t, "config", "set", "mode", "local")
+		case 2:
+			mustCLI(t, "config", "set", "model", "gemini-custom-saved", "--mode", "gemini")
+		case 3:
+			args = append(args, "--model", "gemini-custom-once")
+		}
+		if i > 0 {
 			args = append([]string{"translate", "--mode", "gemini"}, args...)
 		}
 		mustCLI(t, args...)
@@ -149,7 +202,7 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 			t.Fatal(string(data), err)
 		}
 	}
-	if calls.Load() != 2 {
+	if int(calls.Load()) != len(wantModels) {
 		t.Fatal("unexpected Gemini request count")
 	}
 }

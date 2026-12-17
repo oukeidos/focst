@@ -184,7 +184,7 @@ func TestRunTranslationGlossaryFileReusesArtifactWithoutExtraction(t *testing.T)
 		},
 		Config: glossary.RunConfig{
 			Model:                "test-model",
-			BaseURL:              "http://127.0.0.1:8080/v1",
+			BaseURL:              "http://127.0.0.1:9931/v1",
 			MaxTokens:            8192,
 			GlossaryRuns:         1,
 			GlossaryWindowChunks: 3,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/logger"
+	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/openai"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -206,7 +207,7 @@ func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
 		return err
 	}
 	logger.Info("Using API Key", "service", "openai", "source", source)
-	client := openai.NewClient(key, "gpt-6.1-sol")
+	client := openai.NewClient(key, metadata.DefaultOpenAINamesModel)
 	extractor := names.NewExtractor(client)
 
 	logger.Info("Extracting character names", "title", opts.title, "type", opts.workType)

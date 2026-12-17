@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/openrouter"
 )
 
@@ -36,7 +37,7 @@ func TestNamesOpenRouterSearchContract(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if req.Model != "openai/gpt-5.6-sol" || req.MaxOutputTokens != 16384 || req.ToolChoice != "required" || req.Reasoning.Effort != "medium" {
+				if req.Model != "openai/gpt-6.2-sol" || req.MaxOutputTokens != 16384 || req.ToolChoice != "required" || req.Reasoning.Effort != "medium" {
 					t.Error("wrong names defaults")
 				}
 				if len(req.Tools) != 1 || req.Tools[0].Type != "openrouter:web_search" || req.Tools[0].Parameters["engine"] != "native" || !req.Text.Format.Strict {
@@ -49,7 +50,7 @@ func TestNamesOpenRouterSearchContract(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"status": tc.status, "output": out, "usage": map[string]any{"input_tokens": 10, "output_tokens": 5, "total_tokens": 15, "cost": 0.02}})
 			}))
 			defer server.Close()
-			client := openrouter.NewClientWithOptions(server.URL, "", openrouter.ClientOptions{APIKey: "shared-key", AppTitle: "focst-cloud"})
+			client := openrouter.NewClientWithOptions(server.URL, metadata.DefaultOpenRouterNamesModel, openrouter.ClientOptions{APIKey: "shared-key", AppTitle: "focst-cloud"})
 			got, usage, err := NewRouterExtractor(client).Extract(context.Background(), "show", "절반 푸르다", "2018", 16384, "ja", "ko")
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("got %v, want error %v", err, tc.wantErr)

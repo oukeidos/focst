@@ -4,8 +4,48 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oukeidos/focst/internal/llamaserver"
+	"github.com/oukeidos/focst/internal/userconfig"
 	"github.com/spf13/cobra"
 )
+
+func TestLlamaServerPort(t *testing.T) {
+	t.Setenv(userconfig.EnvCtxSize, "")
+	t.Setenv(userconfig.EnvParallel, "")
+	for _, tc := range []struct {
+		name string
+		args []string
+		port string
+	}{
+		{"external", nil, "9931"},
+		{"start", []string{"--llama-server-mode", "start"}, "9931"},
+		{"external override", []string{"--llama-base-url", "http://127.0.0.1:8080/v1"}, "8080"},
+		{"start override", []string{"--llama-server-mode", "start", "--llama-port", "8080"}, "8080"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := &cobra.Command{Use: "translate"}
+			var opts modeOptions
+			addModeFlags(cmd, &opts)
+			if err := cmd.ParseFlags(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := buildLlamaLaunchConfig(cmd, opts.llama, "test", opts.baseURL, userconfig.LocalConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "http://127.0.0.1:" + tc.port + "/v1"; cfg.BaseURL != want {
+				t.Fatalf("endpoint = %q, want %q", cfg.BaseURL, want)
+			}
+			if cfg.Mode == llamaserver.ModeStart {
+				cfg.ModelPath = "test.gguf"
+				args, err := llamaserver.BuildArgs(cfg)
+				if err != nil || !strings.Contains(strings.Join(args, " ")+" ", "--port "+tc.port+" ") {
+					t.Fatalf("unexpected server arguments %v, err = %v", args, err)
+				}
+			}
+		})
+	}
+}
 
 func TestOverwriteFlag_AcceptsYesAndShorthand(t *testing.T) {
 	cases := []struct {

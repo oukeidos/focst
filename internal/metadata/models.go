@@ -15,7 +15,11 @@ type OpenAIModel struct {
 	OutputPerMillion float64
 }
 
-const DefaultGeminiModel = "gemini-4-hydrogen"
+const (
+	DefaultGeminiModel          = "gemini-4-hydrogen"
+	DefaultOpenAINamesModel     = "gpt-6.2-sol"
+	DefaultOpenRouterNamesModel = "openai/" + DefaultOpenAINamesModel
+)
 
 // Standard token prices from https://aistudio.google.com/docs/pricing.
 var GeminiModels = []GeminiModel{
@@ -27,49 +31,25 @@ var GeminiModels = []GeminiModel{
 		ReasoningBilledAsOutput: true,
 	},
 	{
-		// Promotional prices through 2026-11-30; then input $4.00 / output $20.00.
+		ID:                      "gemini-4-neon",
+		Label:                   "Gemini 4 Neon",
+		InputPerMillion:         3.00,
+		OutputPerMillion:        15.00,
+		ReasoningBilledAsOutput: true,
+	},
+	{
 		ID:                      "gemini-4-carbon",
 		Label:                   "Gemini 4 Carbon",
-		InputPerMillion:         2.00,
-		OutputPerMillion:        10.00,
-		ReasoningBilledAsOutput: true,
-	},
-	{
-		// Promotional prices through 2026-12-31; then input $1.50 / output $7.50.
-		ID:                      "gemini-3.8-flash",
-		Label:                   "Gemini 3.8 Flash",
-		InputPerMillion:         0.75,
-		OutputPerMillion:        3.75,
-		ReasoningBilledAsOutput: true,
-	},
-	{
-		ID:                      "gemini-3.5-flash-lite",
-		Label:                   "Gemini 3.5 Flash-Lite",
-		InputPerMillion:         0.30,
-		OutputPerMillion:        2.50,
-		ReasoningBilledAsOutput: true,
-	},
-	{
-		ID:                      "gemini-3.1-pro-preview",
-		Label:                   "Gemini 3.1 Pro (preview)",
-		InputPerMillion:         2.00,
-		OutputPerMillion:        12.00,
-		ReasoningBilledAsOutput: true,
-	},
-	{
-		// Promotional prices through 2026-11-30; then input $4.00 / output $20.00.
-		ID:                      "gemini-4-argon",
-		Label:                   "Gemini 4 Argon",
-		InputPerMillion:         2.00,
-		OutputPerMillion:        10.00,
+		InputPerMillion:         4.00,
+		OutputPerMillion:        20.00,
 		ReasoningBilledAsOutput: true,
 	},
 }
 
 var OpenAIModels = []OpenAIModel{
 	{
-		ID:               "gpt-6.1-sol",
-		Label:            "GPT-6.1 Sol",
+		ID:               DefaultOpenAINamesModel,
+		Label:            "GPT-6.2 Sol",
 		InputPerMillion:  2.00,
 		OutputPerMillion: 10.00,
 	},

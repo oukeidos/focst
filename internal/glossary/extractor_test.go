@@ -63,7 +63,7 @@ func TestExtractWritesDebugArtifacts(t *testing.T) {
 		SourceLang:       src,
 		TargetLang:       tgt,
 		Model:            "model",
-		BaseURL:          "http://127.0.0.1:8080/v1",
+		BaseURL:          "http://127.0.0.1:9931/v1",
 		Runs:             1,
 		WindowChunks:     3,
 		MaxTokens:        8192,

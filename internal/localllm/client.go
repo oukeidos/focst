@@ -17,13 +17,16 @@ import (
 )
 
 const (
-	DefaultBaseURL          = "http://127.0.0.1:8080/v1"
+	DefaultHost             = "127.0.0.1"
+	DefaultPort             = 9931
 	DefaultModel            = "gemma-4-26b-a4b-qat-q4_0"
 	DefaultMaxTokens        = 8192
 	DefaultPlannerMaxTokens = 192
 	// DefaultTranslationTimeout disables per-request timeout for slow local models.
 	DefaultTranslationTimeout time.Duration = 0
 )
+
+var DefaultBaseURL = fmt.Sprintf("http://%s:%d/v1", DefaultHost, DefaultPort)
 
 type Client struct {
 	baseURL           string

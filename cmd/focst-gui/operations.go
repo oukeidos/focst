@@ -13,6 +13,7 @@ import (
 	"github.com/oukeidos/focst/internal/auth"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
+	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/openai"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -174,7 +175,7 @@ func (a *focstApp) startNameExtraction(workType, title, year string, parent fyne
 
 	a.safeGo("ops.names.extract", func() {
 		defer a.clearActiveCancel(cancelID)
-		client := openai.NewClient(key, "gpt-6.1-sol")
+		client := openai.NewClient(key, metadata.DefaultOpenAINamesModel)
 		ex := names.NewExtractor(client)
 		src := a.config.SourceLang
 		tgt := a.config.TargetLang

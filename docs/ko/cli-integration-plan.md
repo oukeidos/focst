@@ -35,7 +35,7 @@ focst translate input.srt output.srt --mode gemini
 
 # 한 번만 다른 모드 사용
 focst input.srt output.srt --mode openrouter --auto-glossary
-focst input.srt output.srt --mode local --llama-base-url http://127.0.0.1:8080/v1
+focst input.srt output.srt --mode local --llama-base-url http://127.0.0.1:9931/v1
 
 # 기본 모드 저장, 일회성 재정의, 기본값 복원
 focst config set mode local

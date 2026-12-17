@@ -16,7 +16,7 @@ import (
 )
 
 func TestClient_TranslationTimeoutDefaultsToUnlimited(t *testing.T) {
-	client := NewClient("http://127.0.0.1:8080/v1", "test-model")
+	client := NewClient("", "test-model")
 	if client.translationClient == nil {
 		t.Fatal("translation client is nil")
 	}
@@ -26,7 +26,7 @@ func TestClient_TranslationTimeoutDefaultsToUnlimited(t *testing.T) {
 }
 
 func TestClient_SetTranslationTimeout(t *testing.T) {
-	client := NewClient("http://127.0.0.1:8080/v1", "test-model")
+	client := NewClient("", "test-model")
 	client.SetTranslationTimeout(30 * time.Minute)
 	if client.translationClient.Timeout != 30*time.Minute {
 		t.Fatalf("translation timeout = %s, want 30m", client.translationClient.Timeout)

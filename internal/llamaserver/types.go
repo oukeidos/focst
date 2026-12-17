@@ -13,8 +13,8 @@ const (
 	ModeExternal Mode = "external"
 	ModeStart    Mode = "start"
 
-	DefaultHost         = "127.0.0.1"
-	DefaultPort         = 8080
+	DefaultHost         = localllm.DefaultHost
+	DefaultPort         = localllm.DefaultPort
 	DefaultCtxSize      = 16384
 	DefaultParallel     = 1
 	DefaultLoadTimeout  = 120 * time.Second
