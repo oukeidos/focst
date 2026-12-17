@@ -1,17 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/oukeidos/focst/internal/cleanup"
 	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/logger"
-	"github.com/oukeidos/focst/internal/metadata"
+	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/prompt"
 	"github.com/oukeidos/focst/internal/translator"
@@ -19,31 +21,50 @@ import (
 )
 
 type translateOptions struct {
-	modelName         string
-	chunkSize         int
-	contextSize       int
-	concurrency       int
-	validateCPL       bool
-	noPromptCPL       bool
-	yes               bool
-	logFilePath       string
-	namesPath         string
-	noPreprocess      bool
-	noPostprocess     bool
-	noLangPreprocess  bool
-	noLangPostprocess bool
-	sourceLangCode    string
-	targetLangCode    string
-	allowEnv          bool
-	envOnly           bool
-	debug             bool
+	validateCPL, noPromptCPL bool
+	modeOptions
+	maxTokens                   int
+	translationTimeout          time.Duration
+	translationRetryAttempts    int
+	translationRetryBaseBackoff time.Duration
+	translationRetryMaxBackoff  time.Duration
+	translationRetryJitter      time.Duration
+	sourceEcho                  bool
+	noSourceEcho                bool
+	chunkSize                   int
+	contextSize                 int
+	concurrency                 int
+	noSentenceAwareChunks       bool
+	minChunkSize                int
+	maxChunkSize                int
+	chunkBoundaryPlanner        string
+	yes                         bool
+	logFilePath                 string
+	namesPath                   string
+	autoGlossary                bool
+	saveGlossaryPath            string
+	glossaryFilePath            string
+	glossaryArtifactsDir        string
+	glossaryRuns                int
+	glossaryWindowChunks        int
+	repairResidue               bool
+	residueScripts              string
+	saveResidueCandidatesPath   string
+	residueReportPath           string
+	noPreprocess                bool
+	noPostprocess               bool
+	noLangPreprocess            bool
+	noLangPostprocess           bool
+	sourceLangCode              string
+	targetLangCode              string
+	debug                       bool
 }
 
 func newTranslateCmd() *cobra.Command {
 	opts := translateOptions{}
 	cmd := &cobra.Command{
 		Use:   "translate <input.srt> <output.srt>",
-		Short: "Translate subtitle files using Gemini",
+		Short: "Translate subtitle files using Gemini, OpenRouter or llama.cpp",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 2 {
 				_ = cmd.Usage()
@@ -60,24 +81,44 @@ func newTranslateCmd() *cobra.Command {
 }
 
 func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
-	cmd.Flags().StringVar(&opts.modelName, "model", metadata.DefaultGeminiModel, "Gemini model name")
+	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", openrouter.DefaultMaxTokens, "Maximum generated tokens per request")
+	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
+	cmd.Flags().IntVar(&opts.translationRetryAttempts, "translation-retry-attempts", 0, "Maximum attempts per main translation chunk; 0 uses provider default")
+	cmd.Flags().DurationVar(&opts.translationRetryBaseBackoff, "translation-retry-base-delay", 0, "Base delay for main translation chunk retries; 0 uses provider default")
+	cmd.Flags().DurationVar(&opts.translationRetryMaxBackoff, "translation-retry-max-delay", 0, "Maximum delay for main translation chunk retries; 0 uses provider default")
+	cmd.Flags().DurationVar(&opts.translationRetryJitter, "translation-retry-jitter", 0, "Maximum jitter for main translation chunk retries; 0 uses provider default")
+	cmd.Flags().BoolVar(&opts.sourceEcho, "source-echo", false, "Require source_text echoes in translation responses")
+	cmd.Flags().BoolVar(&opts.noSourceEcho, "no-source-echo", false, "Omit source_text from translation responses (default; kept for compatibility)")
 	cmd.Flags().IntVar(&opts.chunkSize, "chunk-size", 100, "Number of segments per chunk")
 	cmd.Flags().IntVar(&opts.contextSize, "context-size", 5, "Number of context segments before/after")
-	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 7, "Number of concurrent API requests (1-20)")
-	cmd.Flags().BoolVar(&opts.validateCPL, "retry-on-long-line", false, "Retry validation if line > 24 graphemes (default false)")
-	cmd.Flags().BoolVar(&opts.noPromptCPL, "no-prompt-cpl", false, "Disable CPL constraints in the translation prompt")
+	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 7, "Concurrent requests (1-20, default 7 for Gemini and 1 otherwise)")
+	cmd.Flags().BoolVar(&opts.validateCPL, "retry-on-long-line", false, "Retry on excessively long lines")
+	cmd.Flags().BoolVar(&opts.noPromptCPL, "no-prompt-cpl", false, "Disable CPL constraints in the prompt")
+	cmd.Flags().BoolVar(&opts.noSentenceAwareChunks, "no-sentence-aware-chunks", false, "Use exact fixed-size chunks without sentence-aware boundary planning")
+	cmd.Flags().IntVar(&opts.minChunkSize, "min-chunk-size", 0, "Minimum target chunk size for sentence-aware planning (default: chunk-size - 10)")
+	cmd.Flags().IntVar(&opts.maxChunkSize, "max-chunk-size", 0, "Maximum target chunk size for sentence-aware planning (default: chunk-size + 10)")
+	cmd.Flags().StringVar(&opts.chunkBoundaryPlanner, "chunk-boundary-planner", pipeline.ChunkBoundaryPlannerLLM, "Boundary planner: llm, deterministic, or off")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite output file without asking")
 	cmd.Flags().StringVar(&opts.logFilePath, "log-file", "", "Path to save machine-readable JSONL logs")
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Path to character name mapping JSON file")
+	cmd.Flags().BoolVar(&opts.autoGlossary, "auto-glossary", false, "Generate and use a glossary for this translation")
+	cmd.Flags().StringVar(&opts.saveGlossaryPath, "save-glossary", "", "Path to save the generated glossary JSON")
+	cmd.Flags().StringVar(&opts.glossaryFilePath, "glossary-file", "", "Path to an existing glossary JSON file to use")
+	cmd.Flags().StringVar(&opts.glossaryArtifactsDir, "glossary-artifacts", "", "Directory for glossary debug artifacts")
+	cmd.Flags().IntVar(&opts.glossaryRuns, "glossary-runs", 3, "Number of glossary extraction runs per glossary window")
+	cmd.Flags().IntVar(&opts.glossaryWindowChunks, "glossary-window-chunks", 3, "Number of translation chunks per glossary extraction window")
+	cmd.Flags().BoolVar(&opts.repairResidue, "repair-residue", false, "Detect and repair selected source-script residue after translation")
+	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "", "Unicode scripts to scan for source residue, comma-separated, or auto")
+	cmd.Flags().StringVar(&opts.saveResidueCandidatesPath, "save-residue-candidates", "", "Path to save detected residue candidates JSON")
+	cmd.Flags().StringVar(&opts.residueReportPath, "residue-report", "", "Path to save a residue repair Markdown report")
 	cmd.Flags().BoolVar(&opts.noPreprocess, "no-preprocess", false, "Disable all preprocessing (bracket removal, symbol filtering)")
 	cmd.Flags().BoolVar(&opts.noLangPreprocess, "no-lang-preprocess", false, "Disable language-specific preprocessing only")
 	cmd.Flags().BoolVar(&opts.noPostprocess, "no-postprocess", false, "Disable all post-processing (punctuation, timing correction)")
 	cmd.Flags().BoolVar(&opts.noLangPostprocess, "no-lang-postprocess", false, "Disable language-specific post-processing only")
 	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code (default: ja)")
 	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code (default: ko)")
-	cmd.Flags().BoolVar(&opts.allowEnv, "allow-env", false, "Allow reading API key from environment variables")
-	cmd.Flags().BoolVar(&opts.envOnly, "env-only", false, "Use only environment variables for API keys")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
+	addModeFlags(cmd, &opts.modeOptions)
 }
 
 func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) error {
@@ -93,6 +134,13 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 		return err
 	}
 
+	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+	if err != nil {
+		return err
+	}
+	if cfg.Provider != pipeline.ProviderGemini && !flagChanged(cmd, "concurrency") {
+		opts.concurrency = 1
+	}
 	logLevel := logger.LevelInfo
 	if opts.debug {
 		logLevel = logger.LevelDebug
@@ -112,13 +160,6 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	logger.Init(logLevel, logFileW)
 
 	startTime := time.Now()
-
-	actualKey, source, err := resolveAPIKey("gemini", opts.allowEnv, opts.envOnly)
-	if err != nil {
-		return err
-	}
-	logger.Info("Using API Key", "service", "gemini", "source", source)
-
 	var nameMapping map[string]string
 	if opts.namesPath != "" {
 		nameMapping, err = loadNamesMapping(opts.namesPath, opts.sourceLangCode, opts.targetLangCode)
@@ -126,61 +167,187 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 			return err
 		}
 	}
-
-	cfg := pipeline.Config{
-		InputPath:         args[0],
-		OutputPath:        args[1],
-		LogPath:           opts.logFilePath,
-		APIKey:            actualKey,
-		Model:             opts.modelName,
-		ChunkSize:         opts.chunkSize,
-		ContextSize:       opts.contextSize,
-		Concurrency:       opts.concurrency,
-		RetryOnLongLines:  opts.validateCPL,
-		NoPromptCPL:       opts.noPromptCPL,
-		NoPreprocess:      opts.noPreprocess,
-		NoPostprocess:     opts.noPostprocess,
-		NoLangPreprocess:  opts.noLangPreprocess,
-		NoLangPostprocess: opts.noLangPostprocess,
-		Overwrite:         opts.yes,
-		SourceLang:        opts.sourceLangCode,
-		TargetLang:        opts.targetLangCode,
-		NamesMapping:      nameMapping,
-		NamesPath:         opts.namesPath,
-		OnProgress: func(p translator.TranslationProgress) {
-			switch p.State {
-			case translator.StateCompleted:
-				logger.Info("Chunk completed", "index", p.ChunkIndex, "total", p.TotalChunks)
-			case translator.StateInProgress:
-				logger.Warn("Chunk retry", "index", p.ChunkIndex, "attempt", p.Attempt, "error", p.Error)
-			}
-		},
-		OnConfirmOverwrite: func(path string) bool {
-			confirmed, err := prompt.DefaultConfirmer().ConfirmOverwrite(path, opts.yes)
-			if err != nil {
-				logger.Error("Overwrite confirmation failed", "error", err)
-				return false
-			}
-			return confirmed
-		},
+	if opts.sourceEcho && opts.noSourceEcho {
+		return fmt.Errorf("--source-echo and --no-source-echo cannot be used together")
 	}
 
+	cfg.RetryOnLongLines = opts.validateCPL
+	cfg.NoPromptCPL = opts.noPromptCPL
+	cfg.InputPath = args[0]
+	cfg.OutputPath = args[1]
+	cfg.LogPath = opts.logFilePath
+	cfg.MaxTokens = opts.maxTokens
+	cfg.TranslationTimeout = opts.translationTimeout
+	cfg.TranslationRetryAttempts = opts.translationRetryAttempts
+	cfg.TranslationRetryBaseBackoff = opts.translationRetryBaseBackoff
+	cfg.TranslationRetryMaxBackoff = opts.translationRetryMaxBackoff
+	cfg.TranslationRetryJitter = opts.translationRetryJitter
+	cfg.SourceEcho = opts.sourceEcho
+	cfg.DisableSourceEcho = opts.noSourceEcho
+	cfg.ChunkSize = opts.chunkSize
+	cfg.ContextSize = opts.contextSize
+	cfg.Concurrency = opts.concurrency
+	cfg.SentenceAwareChunks = cfg.Provider != pipeline.ProviderGemini && !opts.noSentenceAwareChunks && opts.chunkBoundaryPlanner != pipeline.ChunkBoundaryPlannerOff
+	cfg.MinChunkSize = opts.minChunkSize
+	cfg.MaxChunkSize = opts.maxChunkSize
+	cfg.ChunkBoundaryPlanner = opts.chunkBoundaryPlanner
+	cfg.NoPreprocess = opts.noPreprocess
+	cfg.NoPostprocess = opts.noPostprocess
+	cfg.NoLangPreprocess = opts.noLangPreprocess
+	cfg.NoLangPostprocess = opts.noLangPostprocess
+	cfg.Overwrite = opts.yes
+	cfg.SourceLang = opts.sourceLangCode
+	cfg.TargetLang = opts.targetLangCode
+	cfg.NamesMapping = nameMapping
+	cfg.NamesPath = opts.namesPath
+	cfg.AutoGlossary = opts.autoGlossary
+	cfg.SaveGlossaryPath = opts.saveGlossaryPath
+	cfg.GlossaryPath = opts.glossaryFilePath
+	cfg.GlossaryArtifactsDir = opts.glossaryArtifactsDir
+	cfg.GlossaryRuns = opts.glossaryRuns
+	cfg.GlossaryWindowChunks = opts.glossaryWindowChunks
+	cfg.RepairResidue = opts.repairResidue
+	cfg.ResidueScripts = opts.residueScripts
+	cfg.SaveResidueCandidatesPath = opts.saveResidueCandidatesPath
+	cfg.ResidueReportPath = opts.residueReportPath
+	cfg.OnProgress = func(p translator.TranslationProgress) {
+		switch p.State {
+		case translator.StateCompleted:
+			logger.Info("Chunk completed", "index", p.ChunkIndex, "total", p.TotalChunks)
+		case translator.StateInProgress:
+			logger.Warn("Chunk retry", "index", p.ChunkIndex, "attempt", p.Attempt, "error", p.Error)
+		}
+	}
+	cfg.OnConfirmOverwrite = func(path string) bool {
+		confirmed, err := prompt.DefaultConfirmer().ConfirmOverwrite(path, opts.yes)
+		if err != nil {
+			logger.Error("Overwrite confirmation failed", "error", err)
+			return false
+		}
+		return confirmed
+	}
+
+	// Validate file paths and option combinations before prompting for credentials.
+	check, _ := cfg.Normalize()
+	check.APIKey = "validation-only"
+	if err := check.Validate(); err != nil {
+		return err
+	}
+	if err := authorize(&cfg, &opts.modeOptions); err != nil {
+		return err
+	}
 	ctx, stop := signalContext()
 	defer stop()
 	result, err := pipeline.RunTranslation(ctx, cfg)
 
 	// Always print stats (even on partial success)
-	printUsageStats(&result.Usage, time.Since(startTime), opts.modelName)
+	if cfg.Provider == pipeline.ProviderGemini {
+		printUsageStats(&result.Usage, time.Since(startTime), cfg.Model)
+	} else {
+		printTextStats(&result.Usage, time.Since(startTime), cfg.Model)
+	}
 
 	if err != nil {
 		if ctx.Err() != nil {
 			logger.Warn("Translation canceled", "error", err)
-			return nil
+			return ctx.Err()
 		}
 		return err
 	}
 
 	return translationStatusError(result)
+}
+
+func readOpenRouterEnvFile(path string) (map[string]string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat OpenRouter env file: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("OpenRouter env file is a directory: %s", path)
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("refusing to read OpenRouter env file %s: permissions must not allow group or other access", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open OpenRouter env file: %w", err)
+	}
+	defer file.Close()
+
+	allowed := map[string]bool{
+		openrouter.EnvOpenRouterAPIKey:      true,
+		openrouter.EnvOpenRouterHTTPReferer: true,
+		openrouter.EnvOpenRouterAppTitle:    true,
+	}
+	values := map[string]string{}
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	lineNumber := 0
+	for scanner.Scan() {
+		lineNumber++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("invalid OpenRouter env file line %d: expected KEY=VALUE", lineNumber)
+		}
+		key = strings.TrimSpace(key)
+		if !allowed[key] {
+			continue
+		}
+		parsed, err := parseEnvValue(value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid OpenRouter env file line %d: %w", lineNumber, err)
+		}
+		values[key] = parsed
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read OpenRouter env file: %w", err)
+	}
+	return values, nil
+}
+
+func parseEnvValue(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(value, `"`) {
+		return strconv.Unquote(value)
+	}
+	if strings.HasPrefix(value, "'") {
+		if len(value) < 2 || !strings.HasSuffix(value, "'") {
+			return "", fmt.Errorf("unterminated single-quoted value")
+		}
+		return value[1 : len(value)-1], nil
+	}
+	if idx := strings.Index(value, " #"); idx >= 0 {
+		value = strings.TrimSpace(value[:idx])
+	}
+	return value, nil
+}
+
+func parseOptionalBoolFlag(value, flagName string) (*bool, error) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "auto", "default", "provider-default", "omit", "omitted":
+		return nil, nil
+	case "true", "t", "1", "yes", "y", "on", "enable", "enabled":
+		parsed := true
+		return &parsed, nil
+	case "false", "f", "0", "no", "n", "off", "disable", "disabled":
+		parsed := false
+		return &parsed, nil
+	default:
+		return nil, fmt.Errorf("%s must be true, false, or empty/default; got %q", flagName, value)
+	}
 }
 
 func translationStatusError(result pipeline.TranslationResult) error {

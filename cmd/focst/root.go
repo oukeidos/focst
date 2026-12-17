@@ -56,6 +56,10 @@ func newRootCmd() *cobra.Command {
 
 	cmd.AddCommand(
 		newAboutCmd(),
+		newConfigCmd(),
+		newGlossaryCmd(),
+		newResidueCmd(),
+		newScriptsCmd(),
 		newDisclaimerCmd(),
 		newTranslateCmd(),
 		newRepairCmd(),

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -44,8 +46,11 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 		printRepairStatsFunc = prevPrintRepairStatsFunc
 	}()
 
-	args := []string{"/tmp/session_log.json"}
-	opts := &repairOptions{envOnly: true}
+	args := []string{filepath.Join(t.TempDir(), "session.json")}
+	if err := os.WriteFile(args[0], []byte(`{"log_version":4,"model":"gemini-test","input_path":"in.srt","output_path":"out.srt","input_hash":"sha256:a","segments_checksum":"sha256:b","chunk_size":1,"concurrency":1,"source_lang":"ja","target_lang":"ko","failed_chunks":[0],"total_chunks":1,"status":"Failure"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := &repairOptions{modeOptions: modeOptions{envOnly: true}}
 
 	t.Run("early_failure_skips_stats", func(t *testing.T) {
 		runRepairPipeline = func(_ context.Context, _ pipeline.Config) (pipeline.RepairResult, error) {
@@ -56,7 +61,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			statsCalls++
 		}
 
-		err := runRepair(nil, args, opts)
+		err := runRepair(newRepairCmd(), args, opts)
 		if err == nil {
 			t.Fatalf("expected error")
 		}
@@ -77,7 +82,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			statsCalls++
 		}
 
-		err := runRepair(nil, args, opts)
+		err := runRepair(newRepairCmd(), args, opts)
 		if err == nil {
 			t.Fatalf("expected error")
 		}
@@ -95,7 +100,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			statsCalls++
 		}
 
-		err := runRepair(nil, args, opts)
+		err := runRepair(newRepairCmd(), args, opts)
 		if err != nil {
 			t.Fatalf("expected nil error, got %v", err)
 		}

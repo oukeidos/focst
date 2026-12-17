@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/logger"
+	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/translator"
 	"github.com/spf13/cobra"
 )
@@ -17,10 +19,11 @@ var (
 )
 
 type repairOptions struct {
-	forceRepair bool
-	allowEnv    bool
-	envOnly     bool
-	debug       bool
+	modeOptions
+	forceRepair        bool
+	legacyLogDefaults  bool
+	translationTimeout time.Duration
+	debug              bool
 }
 
 func newRepairCmd() *cobra.Command {
@@ -39,10 +42,11 @@ func newRepairCmd() *cobra.Command {
 	}
 
 	cmd.SetUsageTemplate(subcommandUsageTemplate)
+	cmd.Flags().BoolVar(&opts.legacyLogDefaults, "legacy-log-defaults", false, "Use current request settings for legacy logs that did not record them")
 	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Ignore existing output and re-translate all chunks")
-	cmd.Flags().BoolVar(&opts.allowEnv, "allow-env", false, "Allow reading API key from environment variables")
-	cmd.Flags().BoolVar(&opts.envOnly, "env-only", false, "Use only environment variables for API keys")
+	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
+	addProviderFlags(cmd, &opts.modeOptions)
 	return cmd
 }
 
@@ -55,26 +59,44 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 		logLevel = logger.LevelDebug
 	}
 	logger.Init(logLevel, nil)
-
-	actualKey, source, err := resolveAPIKey("gemini", opts.allowEnv, opts.envOnly)
+	log, err := recovery.LoadSessionLog(logPath)
 	if err != nil {
 		return err
 	}
-	logger.Info("Using API Key", "service", "gemini", "source", source)
+	if err := log.Validate(); err != nil {
+		return err
+	}
+	cfg, err := modeSettings(cmd, &opts.modeOptions, log.Provider)
+	if err != nil {
+		return err
+	}
+	if log.LogVersion == 5 && log.Provider == pipeline.ProviderOpenRouter && log.RequestSettings == nil && !opts.legacyLogDefaults {
+		return fmt.Errorf("legacy OpenRouter log requires --legacy-log-defaults after reviewing the missing settings")
+	}
+	if err := authorize(&cfg, &opts.modeOptions); err != nil {
+		return err
+	}
+	stats := printRepairStatsFunc
+	if cfg.Provider != pipeline.ProviderGemini {
+		stats = printTextStats
+	}
+	overrides := map[string]bool{}
+	for _, flag := range []string{"model", "translation-timeout", "openrouter-reasoning-enabled", "reasoning-effort", "openrouter-reasoning-max-tokens"} {
+		overrides[flag] = flagChanged(cmd, flag)
+	}
 
-	cfg := pipeline.Config{
-		LogPath:          logPath,
-		APIKey:           actualKey,
-		RetryOnLongLines: false,
-		ForceRepair:      opts.forceRepair,
-		OnProgress: func(p translator.TranslationProgress) {
-			switch p.State {
-			case translator.StateCompleted:
-				logger.Info("Chunk completed", "chunk", p.ChunkIndex)
-			case translator.StateInProgress:
-				logger.Warn("Chunk retry", "chunk", p.ChunkIndex, "attempt", p.Attempt, "error", p.Error)
-			}
-		},
+	cfg.LogPath = logPath
+	cfg.RepairOverrides = overrides
+	cfg.AllowLegacyRecovery = opts.legacyLogDefaults
+	cfg.TranslationTimeout = opts.translationTimeout
+	cfg.ForceRepair = opts.forceRepair
+	cfg.OnProgress = func(p translator.TranslationProgress) {
+		switch p.State {
+		case translator.StateCompleted:
+			logger.Info("Chunk completed", "chunk", p.ChunkIndex)
+		case translator.StateInProgress:
+			logger.Warn("Chunk retry", "chunk", p.ChunkIndex, "attempt", p.Attempt, "error", p.Error)
+		}
 	}
 
 	ctx, stop := signalContext()
@@ -84,14 +106,14 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 	if err != nil {
 		if ctx.Err() != nil {
 			logger.Warn("Repair canceled", "error", err)
-			return nil
+			return ctx.Err()
 		}
 		if shouldPrintRepairStats(result) {
-			printRepairStatsFunc(&result.Usage, time.Since(startTime), result.Model)
+			stats(&result.Usage, time.Since(startTime), result.Model)
 		}
 		return err
 	}
-	printRepairStatsFunc(&result.Usage, time.Since(startTime), result.Model)
+	stats(&result.Usage, time.Since(startTime), result.Model)
 
 	return nil
 }
@@ -104,5 +126,12 @@ func shouldPrintRepairStats(result pipeline.RepairResult) bool {
 	return usage.PromptTokenCount > 0 ||
 		usage.CandidatesTokenCount > 0 ||
 		usage.TotalTokenCount > 0 ||
-		usage.WebSearchCount > 0
+		usage.WebSearchCount > 0 ||
+		usage.ReasoningTokenCount > 0 ||
+		usage.CachedTokenCount > 0 ||
+		usage.CacheWriteTokenCount > 0 ||
+		usage.PromptAudioTokenCount > 0 ||
+		usage.CompletionAudioTokenCount > 0 ||
+		usage.Cost != 0 ||
+		usage.UpstreamInferenceCost != 0
 }

@@ -23,7 +23,7 @@ func newEnvCmd() *cobra.Command {
 	}
 
 	cmd.SetUsageTemplate(envUsageTemplate)
-	cmd.PersistentFlags().StringVar(&opts.service, "service", "gemini", "Service to manage (gemini or openai)")
+	cmd.PersistentFlags().StringVar(&opts.service, "service", "gemini", "Service to manage (gemini, openai or openrouter)")
 
 	cmd.AddCommand(
 		newEnvSetupCmd(&opts),
@@ -72,11 +72,14 @@ func newEnvStatusCmd(opts *envOptions) *cobra.Command {
 
 func runEnvSetup(cmd *cobra.Command, opts *envOptions) error {
 	svc := strings.ToLower(opts.service)
-	if svc != "gemini" && svc != "openai" {
-		return fmt.Errorf("invalid service. Must be 'gemini' or 'openai'")
+	if svc != "gemini" && svc != "openai" && svc != "openrouter" {
+		return fmt.Errorf("invalid service. Must be 'gemini', 'openai' or 'openrouter'")
 	}
 
 	svcName := "Gemini"
+	if svc == "openrouter" {
+		svcName = "OpenRouter"
+	}
 	if svc == "openai" {
 		svcName = "OpenAI"
 	}
@@ -97,8 +100,8 @@ func runEnvSetup(cmd *cobra.Command, opts *envOptions) error {
 
 func runEnvDelete(cmd *cobra.Command, opts *envOptions) error {
 	svc := strings.ToLower(opts.service)
-	if svc != "gemini" && svc != "openai" {
-		return fmt.Errorf("invalid service. Must be 'gemini' or 'openai'")
+	if svc != "gemini" && svc != "openai" && svc != "openrouter" {
+		return fmt.Errorf("invalid service. Must be 'gemini', 'openai' or 'openrouter'")
 	}
 	if err := auth.DeleteKey(svc); err != nil {
 		return fmt.Errorf("error deleting key: %w", err)
@@ -109,11 +112,20 @@ func runEnvDelete(cmd *cobra.Command, opts *envOptions) error {
 
 func runEnvStatus(cmd *cobra.Command, opts *envOptions) error {
 	svc := strings.ToLower(opts.service)
-	if svc != "gemini" && svc != "openai" {
-		return fmt.Errorf("invalid service. Must be 'gemini' or 'openai'")
+	if svc != "gemini" && svc != "openai" && svc != "openrouter" {
+		return fmt.Errorf("invalid service. Must be 'gemini', 'openai' or 'openrouter'")
 	}
 
-	exists := getStatus(svc)
+	var exists bool
+	if svc == "openrouter" {
+		key, err := auth.KeychainKey(svc)
+		if err != nil {
+			return err
+		}
+		exists = key != ""
+	} else {
+		exists = getStatus(svc)
+	}
 	if exists {
 		fmt.Fprintf(cmd.OutOrStdout(), "%s API Key: Found (source=Keychain)\n", svc)
 		return nil
