@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,67 +15,60 @@ const (
 	serviceName   = "focst"
 	geminiAccount = "gemini-api-key"
 	openaiAccount = "openai-api-key"
-	geminiEnvVar  = "GEMINI_API_KEY"
-	openaiEnvVar  = "OPENAI_API_KEY"
 )
 
-// GetKey retrieves the API key for a specific service (gemini or openai).
-// If allowEnv is false, environment variables are ignored.
+func account(service string) (string, error) {
+	switch service {
+	case "gemini":
+		return geminiAccount, nil
+	case "openai":
+		return openaiAccount, nil
+	case "openrouter":
+		return "openrouter-api-key", nil
+	default:
+		return "", fmt.Errorf("unknown service %q", service)
+	}
+}
+func KeychainKey(service string) (string, error) {
+	name, err := account(service)
+	if err != nil {
+		return "", err
+	}
+	key, err := keyring.Get(serviceName, name)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("keychain unavailable: %w", err)
+	}
+	return strings.TrimSpace(key), nil
+}
 func GetKey(service string, allowEnv bool) (string, string) {
-	account := geminiAccount
-	envVar := geminiEnvVar
-	if service == "openai" {
-		account = openaiAccount
-		envVar = openaiEnvVar
+	if key, _ := KeychainKey(service); key != "" {
+		return key, "Keychain"
 	}
-
-	// 1. Try Keychain
-	key, err := keyring.Get(serviceName, account)
-	if err == nil && key != "" {
-		return strings.TrimSpace(key), "Keychain"
-	}
-
 	if allowEnv {
-		// 2. Try Env Var (optional)
-		key = os.Getenv(envVar)
-		if key != "" {
-			return strings.TrimSpace(key), "Environment Variable"
+		if key, ok := GetEnvKey(service); ok {
+			return key, "Environment Variable"
 		}
 	}
-
 	return "", ""
 }
-
-// SaveKey saves the key for a specific service to the OS Keychain.
 func SaveKey(service, key string) error {
-	account := geminiAccount
-	if service == "openai" {
-		account = openaiAccount
+	name, err := account(service)
+	if err != nil {
+		return err
 	}
-	return keyring.Set(serviceName, account, strings.TrimSpace(key))
+	return keyring.Set(serviceName, name, strings.TrimSpace(key))
 }
-
-// DeleteKey removes the key for a specific service from the OS Keychain.
 func DeleteKey(service string) error {
-	account := geminiAccount
-	if service == "openai" {
-		account = openaiAccount
+	name, err := account(service)
+	if err != nil {
+		return err
 	}
-	return keyring.Delete(serviceName, account)
+	return keyring.Delete(serviceName, name)
 }
-
-// GetStatus returns whether a key exists for a specific service in the keychain.
-func GetStatus(service string) bool {
-	account := geminiAccount
-	if service == "openai" {
-		account = openaiAccount
-	}
-	key, err := keyring.Get(serviceName, account)
-	if err != nil || key == "" {
-		return false
-	}
-	return true
-}
+func GetStatus(service string) bool { key, _ := KeychainKey(service); return key != "" }
 
 // PromptForAPIKey securely prompts the user for their API key.
 func PromptForAPIKey(prompt string) (string, error) {
@@ -89,10 +83,10 @@ func PromptForAPIKey(prompt string) (string, error) {
 
 // GetEnvKey retrieves the key from environment variables only.
 func GetEnvKey(service string) (string, bool) {
-	envVar := geminiEnvVar
-	if service == "openai" {
-		envVar = openaiEnvVar
+	if _, err := account(service); err != nil {
+		return "", false
 	}
+	envVar := strings.ToUpper(service) + "_API_KEY"
 	key := strings.TrimSpace(os.Getenv(envVar))
 	if key == "" {
 		return "", false
