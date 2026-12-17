@@ -90,3 +90,15 @@ func DoAndRead(client *http.Client, req *http.Request) ([]byte, *http.Response, 
 
 	return body, resp, nil
 }
+
+// NewEndpointClient keeps requests at the selected endpoint, even on redirects.
+func NewEndpointClient(timeout time.Duration) *http.Client {
+	return WithoutRedirects(NewClient(timeout))
+}
+
+// WithoutRedirects retains the transport and time limit of the supplied client.
+func WithoutRedirects(client *http.Client) *http.Client {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &c
+}
