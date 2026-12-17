@@ -3,6 +3,7 @@ package apperrors
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 type Kind string
@@ -21,6 +22,8 @@ type Error struct {
 	SafeMessage string
 	// Cause keeps the original internal error for troubleshooting.
 	Cause error
+	// RetryAfter is an optional upstream retry delay, usually from Retry-After.
+	RetryAfter time.Duration
 
 	// Deprecated compatibility fields. New code should use SafeMessage/Cause.
 	Err error
@@ -91,8 +94,16 @@ func Transient(err error) error {
 	return New(KindTransient, "", err)
 }
 
+func TransientAfter(err error, retryAfter time.Duration) error {
+	return withRetryAfter(Transient(err), retryAfter)
+}
+
 func RateLimit(err error) error {
 	return New(KindRateLimit, "", err)
+}
+
+func RateLimitAfter(err error, retryAfter time.Duration) error {
+	return withRetryAfter(RateLimit(err), retryAfter)
 }
 
 func Auth(err error) error {
@@ -144,4 +155,21 @@ func IsRateLimit(err error) bool {
 		return false
 	}
 	return e.Kind == KindRateLimit
+}
+
+func RetryAfter(err error) (time.Duration, bool) {
+	var e *Error
+	if !errors.As(err, &e) || e.RetryAfter <= 0 {
+		return 0, false
+	}
+	return e.RetryAfter, true
+}
+
+func withRetryAfter(err error, retryAfter time.Duration) error {
+	var e *Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	e.RetryAfter = retryAfter
+	return e
 }

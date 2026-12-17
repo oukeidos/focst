@@ -53,7 +53,6 @@ func TestTranslator_TranslateSRT(t *testing.T) {
 
 func TestTranslator_ValidateResponse(t *testing.T) {
 	tgt, _ := language.GetLanguage("ko")
-	tr := &Translator{tgtLang: tgt}
 
 	tests := []struct {
 		name    string
@@ -91,7 +90,7 @@ func TestTranslator_ValidateResponse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tr.validateResponse(tt.resp)
+			err := validateResponse(tt.resp, tgt)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("validateResponse() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -178,7 +177,7 @@ func TestTranslator_MergeResultsStrictValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := tr.mergeResults(original, tt.resp)
+			_, err := tr.mergeResults(original, geminiResult(tt.resp))
 			if err == nil {
 				t.Errorf("mergeResults() expected error, got nil")
 				return

@@ -1,5 +1,7 @@
 package gemini
 
+import "github.com/oukeidos/focst/internal/translation"
+
 // SegmentData represents the structure of a single segment in the input JSON.
 type SegmentData struct {
 	ID    int      `json:"id"`
@@ -27,9 +29,4 @@ type ResponseData struct {
 }
 
 // UsageMetadata holds token usage information.
-type UsageMetadata struct {
-	PromptTokenCount     int
-	CandidatesTokenCount int
-	TotalTokenCount      int
-	WebSearchCount       int
-}
+type UsageMetadata = translation.UsageMetadata

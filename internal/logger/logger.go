@@ -73,6 +73,9 @@ func RedactAttr(_ []string, a slog.Attr) slog.Attr {
 
 func shouldRedact(a slog.Attr) bool {
 	key := strings.ToLower(a.Key)
+	if isSafeMetricKey(key) {
+		return false
+	}
 	if sensitiveKeys[key] {
 		return true
 	}
@@ -98,6 +101,23 @@ func shouldRedact(a slog.Attr) bool {
 		}
 	}
 	return false
+}
+
+func isSafeMetricKey(key string) bool {
+	return key == "max_tokens" ||
+		key == "prompt_tokens" ||
+		key == "completion_tokens" ||
+		key == "total_tokens" ||
+		key == "web_search_count" ||
+		key == "reasoning_tokens" ||
+		key == "cached_tokens" ||
+		key == "cache_write_tokens" ||
+		key == "prompt_audio_tokens" ||
+		key == "completion_audio_tokens" ||
+		key == "cost" ||
+		key == "upstream_inference_cost" ||
+		key == "output_tok_s" ||
+		key == "total_tok_s"
 }
 
 func init() {

@@ -5,96 +5,175 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"sort"
 	"strings"
 	"sync"
-
 	"time"
 
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/chunker"
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/srt"
-	"github.com/rivo/uniseg"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
-// normalizeLines splits text containing newlines into separate lines.
-// Handles both literal "\n" strings and actual newline characters.
-func normalizeLines(lines ...string) []string {
-	var result []string
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-		// Replace literal \n with actual newline
-		normalized := strings.ReplaceAll(line, "\\n", "\n")
-		// Split by actual newlines
-		parts := strings.Split(normalized, "\n")
-		for _, part := range parts {
-			trimmed := strings.TrimSpace(part)
-			if trimmed != "" {
-				result = append(result, trimmed)
-			}
-		}
+// normalizeText keeps the local-provider output as one subtitle text block per
+// source segment while tolerating accidental newlines in model output.
+func normalizeText(text string) []string {
+	normalized := strings.ReplaceAll(text, "\\n", " ")
+	normalized = strings.ReplaceAll(normalized, "\n", " ")
+	normalized = strings.Join(strings.Fields(normalized), " ")
+	if normalized == "" {
+		return nil
 	}
-	return result
+	return []string{normalized}
 }
 
-// GetSystemPrompt generates a language-specific system prompt.
-func GetSystemPrompt(sourceName, targetName string, cpl int, enforceCPL bool) string {
-	lineGuidance := "" +
-		"- The output MUST be a JSON object with a 'translations' field, containing an array of objects.\n" +
-		"- Each object in the array must have:\n" +
-		"  - 'id': The ID from the input segment.\n" +
-		"  - 'line1': The main subtitle line.\n" +
-		"  - 'line2': Optional; use only when a second line improves readability or a natural line break is needed. Do not repeat line1.\n" +
-		"- Respond ONLY with the JSON object.\n"
-	if enforceCPL {
-		lineGuidance = fmt.Sprintf(""+
-			"- The output MUST be a JSON object with a 'translations' field, containing an array of objects.\n"+
-			"- Each object in the array must have:\n"+
-			"  - 'id': The ID from the input segment.\n"+
-			"  - 'line1': Ensure the translated text is **strictly %d characters or less (including spaces)**.\n"+
-			"  - 'line2': Use this if the text exceeds the character limit for a single line or if a natural line break is appropriate. If provided, this line must also be **strictly %d characters or less (including spaces)**.\n"+
-			"- Respond ONLY with the JSON object.\n", cpl, cpl)
-	}
-
+// TextSystemPrompt generates a language-specific system prompt.
+func TextSystemPrompt(sourceName, targetName string) string {
 	return fmt.Sprintf(`You are a professional %s to %s translator specializing in subtitles.
 Translate the provided %s subtitle segments into %s.
 
 1. Input Structure:
 - The input is provided in JSON format with 'context_before', 'target', and 'context_after'.
-- 'target': Contains the segments you must translate. 
+- 'target': Contains the segments you must translate.
+- Each segment has:
+  - 'id': The segment ID.
+  - 'source_text': The one-line source text for that segment.
 - 'context_before' and 'context_after': Provided for context only. Do NOT translate them or include them in the output.
 
 2. Output Structure:
-%s
+- The output MUST be a JSON object with a 'translations' field, containing an array of objects.
+- Each object in the array must have:
+  - 'id': The ID from the same input target segment.
+  - 'source_text': The exact source_text from the same input target segment.
+  - 'text': The translated subtitle segment.
+- Return exactly one output object for each target segment.
+- Do not add any other fields.
+- Respond ONLY with the JSON object.
+
 3. Rules:
 - Maintain the original tone and context.
+- For each object, first copy the exact target source text into 'source_text', then translate only that same 'source_text' value into 'text'.
+- The output 'source_text' field must exactly match the input target segment's 'source_text', with no added or removed text.
+- The 'text' field must translate the full meaning of only the 'source_text' field in the same object.
+- Do not omit meaningful source_text content.
+- Do not move words, clauses, speaker turns, sentence endings, or meaning between IDs.
+- Use context only to resolve meaning and pronouns.
+- Adjacent target segments may form one sentence; keep them readable while preserving one output object per target id.
+- Do not translate, summarize, continue, or copy any content that appears only in 'context_before' or 'context_after'.
+- Never let context-only names, numbers, places, events, or clauses enter the output text for target ids.
 - Follow **Standard Cinematic Subtitle Punctuation** for %s.
 - Write ONLY the %s translation; do not include the %s source text.
 - Do NOT use "/" as a line-break substitute in subtitle text.`,
-		sourceName, targetName, sourceName, targetName, lineGuidance, targetName, targetName, sourceName)
+		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName)
+}
+
+// GetSystemPromptWithoutSourceEcho generates a translation prompt whose response
+// contract omits the source_text echo field.
+func GetSystemPromptWithoutSourceEcho(sourceName, targetName string) string {
+	return fmt.Sprintf(`You are a professional %s to %s translator specializing in subtitles.
+Translate the provided %s subtitle segments into %s.
+
+1. Input Structure:
+- The input is provided in JSON format with 'context_before', 'target', and 'context_after'.
+- 'target': Contains the segments you must translate.
+- Each segment has:
+  - 'id': The segment ID.
+  - 'source_text': The one-line source text for that segment.
+- 'context_before' and 'context_after': Provided for context only. Do NOT translate them or include them in the output.
+
+2. Output Structure:
+- The output MUST be a JSON object with a 'translations' field, containing an array of objects.
+- Each object in the array must have:
+  - 'id': The ID from the same input target segment.
+  - 'text': The translated subtitle segment.
+- Return exactly one output object for each target segment.
+- Do not add 'source_text' or any other fields.
+- Respond ONLY with the JSON object.
+
+3. Rules:
+- Maintain the original tone and context.
+- Translate the full meaning of each target segment's 'source_text' into that same object's 'text'.
+- Do not move words, clauses, speaker turns, sentence endings, or meaning between IDs.
+- Use context only to resolve meaning and pronouns.
+- Adjacent target segments may form one sentence; keep them readable while preserving one output object per target id.
+- Do not translate, summarize, continue, or copy any content that appears only in 'context_before' or 'context_after'.
+- Never let context-only names, numbers, places, events, or clauses enter the output text for target ids.
+- Follow **Standard Cinematic Subtitle Punctuation** for %s.
+- Write ONLY the %s translation; do not include the %s source text.
+- Do NOT use "/" as a line-break substitute in subtitle text.`,
+		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName)
 }
 
 // Translator orchestrates the translation process.
 type Translator struct {
-	geminiClient gemini.Translator
-	chunkSize    int
-	contextSize  int
-	concurrency  int
-	validateCPL  bool
-	promptCPL    bool
-	usage        gemini.UsageMetadata
-	usageMu      sync.Mutex
-	namesMapping map[string]string
-	srcLang      language.Language
-	tgtLang      language.Language
+	client                translation.Translator
+	chunkSize             int
+	contextSize           int
+	concurrency           int
+	planOptions           chunker.PlanOptions
+	planner               chunker.BoundaryPlanner
+	savedPlan             *chunker.ChunkPlan
+	lastPlan              chunker.ChunkPlan
+	usage                 translation.UsageMetadata
+	usageMu               sync.Mutex
+	retryPolicy           RetryPolicy
+	namesMapping          map[string]string
+	srcLang               language.Language
+	tgtLang               language.Language
+	disableSourceEcho     bool
+	geminiMode, promptCPL bool
 }
 
-// NewTranslator creates a new Translator instance.
-func NewTranslator(client gemini.Translator, chunkSize, contextSize, concurrency int, validateCPL bool, srcLang, tgtLang language.Language) (*Translator, error) {
+type RetryPolicy struct {
+	MaxAttempts int
+	BaseBackoff time.Duration
+	MaxBackoff  time.Duration
+	Jitter      time.Duration
+}
+
+func DefaultRetryPolicy() RetryPolicy {
+	return RetryPolicy{
+		MaxAttempts: 3,
+		BaseBackoff: 1 * time.Second,
+		MaxBackoff:  20 * time.Second,
+		Jitter:      1 * time.Second,
+	}
+}
+
+func OpenRouterRetryPolicy() RetryPolicy {
+	return RetryPolicy{
+		MaxAttempts: 5,
+		BaseBackoff: 2 * time.Second,
+		MaxBackoff:  60 * time.Second,
+		Jitter:      2 * time.Second,
+	}
+}
+
+func (p RetryPolicy) Normalize() RetryPolicy {
+	defaults := DefaultRetryPolicy()
+	if p.MaxAttempts <= 0 {
+		p.MaxAttempts = defaults.MaxAttempts
+	}
+	if p.BaseBackoff <= 0 {
+		p.BaseBackoff = defaults.BaseBackoff
+	}
+	if p.MaxBackoff <= 0 {
+		p.MaxBackoff = defaults.MaxBackoff
+	}
+	if p.Jitter < 0 {
+		p.Jitter = 0
+	}
+	if p.MaxBackoff < p.BaseBackoff {
+		p.MaxBackoff = p.BaseBackoff
+	}
+	return p
+}
+
+// NewTextTranslator creates a new Translator instance.
+func NewTextTranslator(client translation.Translator, chunkSize, contextSize, concurrency int, srcLang, tgtLang language.Language) (*Translator, error) {
 	if chunkSize <= 0 {
 		return nil, fmt.Errorf("chunkSize must be greater than 0, got %d", chunkSize)
 	}
@@ -102,20 +181,53 @@ func NewTranslator(client gemini.Translator, chunkSize, contextSize, concurrency
 		return nil, fmt.Errorf("concurrency must be greater than 0, got %d", concurrency)
 	}
 	return &Translator{
-		geminiClient: client,
-		chunkSize:    chunkSize,
-		contextSize:  contextSize,
-		concurrency:  concurrency,
-		validateCPL:  validateCPL,
-		promptCPL:    true,
-		srcLang:      srcLang,
-		tgtLang:      tgtLang,
+		client:      client,
+		chunkSize:   chunkSize,
+		contextSize: contextSize,
+		concurrency: concurrency,
+		planOptions: chunker.PlanOptions{
+			NominalSize:         chunkSize,
+			MinSize:             chunkSize,
+			MaxSize:             chunkSize,
+			ContextSize:         contextSize,
+			EnableSentenceAware: false,
+		},
+		srcLang:           srcLang,
+		tgtLang:           tgtLang,
+		retryPolicy:       DefaultRetryPolicy(),
+		disableSourceEcho: true,
 	}, nil
 }
 
-// SetPromptCPL enables/disables CPL constraints in the prompt.
-func (t *Translator) SetPromptCPL(enabled bool) {
-	t.promptCPL = enabled
+func (t *Translator) SetRetryPolicy(policy RetryPolicy) {
+	t.retryPolicy = policy.Normalize()
+}
+
+func (t *Translator) SetSourceEchoRequired(required bool) {
+	t.disableSourceEcho = !required
+}
+
+// SetChunkPlanning configures sentence-aware chunk planning.
+func (t *Translator) SetChunkPlanning(options chunker.PlanOptions, planner chunker.BoundaryPlanner) {
+	if options.NominalSize <= 0 {
+		options.NominalSize = t.chunkSize
+	}
+	if options.ContextSize < 0 {
+		options.ContextSize = t.contextSize
+	}
+	t.planOptions = options
+	t.planner = planner
+}
+
+// SetChunkPlan reuses a previously saved chunk plan, typically during repair.
+func (t *Translator) SetChunkPlan(plan chunker.ChunkPlan) {
+	copied := chunker.ChunkPlan{Chunks: append([]chunker.PlannedChunk(nil), plan.Chunks...)}
+	t.savedPlan = &copied
+}
+
+// ChunkPlan returns the chunk plan used by the most recent translation run.
+func (t *Translator) ChunkPlan() chunker.ChunkPlan {
+	return chunker.ChunkPlan{Chunks: append([]chunker.PlannedChunk(nil), t.lastPlan.Chunks...)}
 }
 
 // SetNamesMapping sets the character name dictionary.
@@ -143,29 +255,47 @@ type TranslationProgress struct {
 	Attempt     int
 	State       TranslationState
 	Error       error
+	Duration    time.Duration
+	Usage       translation.UsageMetadata
 }
 
-func (t *Translator) setSystemInstruction() {
-	prompt := GetSystemPrompt(t.srcLang.Name, t.tgtLang.Name, t.tgtLang.DefaultCPL, t.promptCPL)
-
+func (t *Translator) baseSystemPrompt() string {
+	var prompt string
+	switch {
+	case t.geminiMode:
+		prompt = GetSystemPrompt(t.srcLang.Name, t.tgtLang.Name, t.tgtLang.DefaultCPL, t.promptCPL)
+	case t.disableSourceEcho:
+		prompt = GetSystemPromptWithoutSourceEcho(t.srcLang.Name, t.tgtLang.Name)
+	default:
+		prompt = TextSystemPrompt(t.srcLang.Name, t.tgtLang.Name)
+	}
 	// Inject Names Mapping if present
 	if len(t.namesMapping) > 0 {
 		mappingStr := "\n\nCRITICAL: The following character names MUST be translated as specified:\n"
-		for src, tgt := range t.namesMapping {
+		keys := make([]string, 0, len(t.namesMapping))
+		for src := range t.namesMapping {
+			keys = append(keys, src)
+		}
+		sort.Strings(keys)
+		for _, src := range keys {
+			tgt := t.namesMapping[src]
 			mappingStr += fmt.Sprintf("- %s -> %s\n", src, tgt)
 		}
 		prompt += mappingStr
 	}
-
-	if sc, ok := t.geminiClient.(interface{ SetSystemInstruction(string) }); ok {
-		sc.SetSystemInstruction(prompt)
-	}
+	return prompt
 }
 
 func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment, chunkIndices []int, onProgress func(TranslationProgress)) ([]chunker.Chunk, [][]srt.Segment, []bool, error) {
-	t.setSystemInstruction()
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	t.client.SetSystemInstruction(t.baseSystemPrompt())
 
-	chunks := chunker.SplitIntoChunks(segments, t.chunkSize, t.contextSize)
+	chunks, plan, err := t.planChunks(runCtx, segments)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	t.lastPlan = plan
 	translatedChunks := make([][]srt.Segment, len(chunks))
 	failedMarks := make([]bool, len(chunks))
 	processed := make([]bool, len(chunks))
@@ -185,6 +315,24 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 
 	var wg sync.WaitGroup
 	var mu sync.Mutex
+	var fatalMu sync.Mutex
+	var fatalErr error
+	setFatalErr := func(err error) {
+		if !shouldAbortTranslation(err) {
+			return
+		}
+		fatalMu.Lock()
+		if fatalErr == nil {
+			fatalErr = err
+			cancelRun()
+		}
+		fatalMu.Unlock()
+	}
+	getFatalErr := func() error {
+		fatalMu.Lock()
+		defer fatalMu.Unlock()
+		return fatalErr
+	}
 
 	rateCh, stopRate := newRateLimiter(defaultQPS)
 	defer stopRate()
@@ -204,7 +352,7 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 			if delay := rampDelay(worker, t.concurrency, defaultRampUp); delay > 0 {
 				timer := time.NewTimer(delay)
 				select {
-				case <-ctx.Done():
+				case <-runCtx.Done():
 					timer.Stop()
 					return
 				case <-timer.C:
@@ -212,22 +360,23 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 			}
 			for i := range jobs {
 				select {
-				case <-ctx.Done():
+				case <-runCtx.Done():
 					return
 				default:
 				}
 				if rateCh != nil {
 					select {
-					case <-ctx.Done():
+					case <-runCtx.Done():
 						return
 					case <-rateCh:
 					}
 				}
 				chunk := chunks[i]
 
-				var resp *gemini.ResponseData
+				var resp *translation.ResponseData
 				var err error
-				const maxAttempts = 3
+				retryPolicy := t.retryPolicy.Normalize()
+				maxAttempts := retryPolicy.MaxAttempts
 				attemptsUsed := 0
 
 				for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -247,21 +396,15 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 					}
 
 					req := t.prepareRequest(chunk)
-					resp, err = t.geminiClient.Translate(ctx, req)
-					if err == nil {
+					attemptStarted := time.Now()
+					resp, err = t.client.Translate(runCtx, req)
+					if resp == nil && err == nil {
+						err = apperrors.Validation(fmt.Errorf("empty translation response"))
+					}
+					if resp != nil {
 						t.usageMu.Lock()
-						t.usage.PromptTokenCount += resp.Usage.PromptTokenCount
-						t.usage.CandidatesTokenCount += resp.Usage.CandidatesTokenCount
-						t.usage.TotalTokenCount += resp.Usage.TotalTokenCount
+						t.usage = translation.AddUsage(t.usage, resp.Usage)
 						t.usageMu.Unlock()
-
-						if t.validateCPL {
-							err = t.validateResponse(resp)
-							if err != nil {
-								err = apperrors.Validation(err)
-							}
-						}
-
 						if err == nil {
 							var translated []srt.Segment
 							translated, err = t.mergeResults(chunk.Target, resp)
@@ -277,24 +420,86 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 						}
 					}
 
+					duration := time.Since(attemptStarted)
 					if err == nil {
+						seconds := duration.Seconds()
+						outputTokS := 0.0
+						totalTokS := 0.0
+						if seconds > 0 {
+							outputTokS = float64(resp.Usage.CandidatesTokenCount) / seconds
+							totalTokS = float64(resp.Usage.TotalTokenCount) / seconds
+						}
+						attrs := []any{
+							"event", "translation_chunk_completed",
+							"index", i,
+							"total", len(chunks),
+							"attempt", attempt,
+							"duration_ms", duration.Milliseconds(),
+						}
+						attrs = append(attrs, resp.Usage.LogAttrs()...)
+						attrs = append(attrs,
+							"output_tok_s", outputTokS,
+							"total_tok_s", totalTokS,
+						)
+						logger.Info("Chunk completed", attrs...)
 						if onProgress != nil {
 							onProgress(TranslationProgress{
 								ChunkIndex:  i,
 								TotalChunks: len(chunks),
 								Attempt:     attempt,
 								State:       StateCompleted,
+								Duration:    duration,
+								Usage:       resp.Usage,
 							})
 						}
 						break
 					}
+					if resp != nil {
+						seconds := duration.Seconds()
+						outputTokS := 0.0
+						totalTokS := 0.0
+						if seconds > 0 {
+							outputTokS = float64(resp.Usage.CandidatesTokenCount) / seconds
+							totalTokS = float64(resp.Usage.TotalTokenCount) / seconds
+						}
+						kind, _ := apperrors.KindOf(err)
+						attrs := []any{
+							"event", "translation_chunk_attempt_failed",
+							"index", i,
+							"total", len(chunks),
+							"attempt", attempt,
+							"duration_ms", duration.Milliseconds(),
+							"error_kind", string(kind),
+							"error", err,
+						}
 
-					retry, backoff := retryDecision(ctx, err, attempt, maxAttempts)
+						attrs = append(attrs, resp.Usage.LogAttrs()...)
+						attrs = append(attrs,
+							"output_tok_s", outputTokS,
+							"total_tok_s", totalTokS,
+						)
+						logger.Warn("Chunk attempt failed after response", attrs...)
+					}
+
+					retry, backoff := retryDecision(runCtx, err, attempt, retryPolicy)
 					if !retry {
 						break
 					}
+					kind, _ := apperrors.KindOf(err)
+					retryAttrs := []any{
+						"event", "translation_chunk_retry",
+						"index", i,
+						"attempt", attempt,
+						"next_attempt", attempt + 1,
+						"max_attempts", maxAttempts,
+						"backoff_ms", backoff.Milliseconds(),
+						"error_kind", string(kind),
+						"error", err,
+					}
+
+					logger.Warn("Chunk retry scheduled", retryAttrs...)
 					select {
-					case <-ctx.Done():
+					case <-runCtx.Done():
 						return
 					case <-time.After(backoff):
 					}
@@ -304,23 +509,26 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 					mu.Lock()
 					failedMarks[i] = true
 					mu.Unlock()
+					errorAttrs := []any{"index", i, "attempts", attemptsUsed, "error", err}
+
 					if attemptsUsed >= maxAttempts && apperrors.IsRetryable(err) {
-						logger.Error("Chunk failed after maximum retries", "index", i, "attempts", attemptsUsed, "error", err)
+						logger.Error("Chunk failed after maximum retries", errorAttrs...)
 					} else {
-						logger.Error("Chunk failed without retry", "index", i, "attempts", attemptsUsed, "error", err)
+						logger.Error("Chunk failed without retry", errorAttrs...)
 					}
+					setFatalErr(err)
 				}
 			}
 		}(w)
 	}
 
 	wg.Wait()
-	if ctx.Err() != nil && onProgress != nil {
+	if runCtx.Err() != nil && onProgress != nil {
 		onProgress(TranslationProgress{
 			ChunkIndex:  -1,
 			TotalChunks: len(chunks),
 			State:       StateCanceled,
-			Error:       ctx.Err(),
+			Error:       runCtx.Err(),
 		})
 	}
 	for idx := range toTranslate {
@@ -329,6 +537,9 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 		}
 	}
 
+	if err := getFatalErr(); err != nil {
+		return chunks, translatedChunks, failedMarks, err
+	}
 	return chunks, translatedChunks, failedMarks, nil
 }
 
@@ -361,7 +572,7 @@ func (t *Translator) TranslateSRT(ctx context.Context, segments []srt.Segment, o
 
 // TranslateChunks translates a list of specific chunks concurrently.
 func (t *Translator) TranslateChunks(ctx context.Context, segments []srt.Segment, chunkIndices []int, onProgress func(TranslationProgress)) ([]srt.Segment, []int, error) {
-	_, translatedChunks, failedMarks, err := t.translateEngine(ctx, segments, chunkIndices, onProgress)
+	chunks, translatedChunks, failedMarks, err := t.translateEngine(ctx, segments, chunkIndices, onProgress)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -372,7 +583,7 @@ func (t *Translator) TranslateChunks(ctx context.Context, segments []srt.Segment
 		if translated == nil {
 			continue
 		}
-		startIdx := i * t.chunkSize
+		startIdx := chunks[i].StartIndex
 		for j, seg := range translated {
 			if startIdx+j < len(translatedSegments) {
 				translatedSegments[startIdx+j] = seg
@@ -388,32 +599,49 @@ func (t *Translator) TranslateChunks(ctx context.Context, segments []srt.Segment
 	return translatedSegments, failedChunkIndices, nil
 }
 
-func (t *Translator) prepareRequest(chunk chunker.Chunk) gemini.RequestData {
-	return gemini.RequestData{
+func (t *Translator) planChunks(ctx context.Context, segments []srt.Segment) ([]chunker.Chunk, chunker.ChunkPlan, error) {
+	if t.savedPlan != nil {
+		chunks, err := chunker.ChunksFromPlan(segments, t.contextSize, *t.savedPlan)
+		if err != nil {
+			return nil, chunker.ChunkPlan{}, err
+		}
+		return chunks, *t.savedPlan, nil
+	}
+	options := t.planOptions
+	if options.NominalSize <= 0 {
+		options.NominalSize = t.chunkSize
+	}
+	options.ContextSize = t.contextSize
+	return chunker.PlanChunks(ctx, segments, options, t.planner)
+}
+
+func (t *Translator) prepareRequest(chunk chunker.Chunk) translation.RequestData {
+	return translation.RequestData{
 		ContextBefore: toSegmentData(chunk.Context.Before),
 		Target:        toSegmentData(chunk.Target),
 		ContextAfter:  toSegmentData(chunk.Context.After),
 	}
 }
 
-func toSegmentData(segments []srt.Segment) []gemini.SegmentData {
-	data := make([]gemini.SegmentData, len(segments))
+func toSegmentData(segments []srt.Segment) []translation.SegmentData {
+	data := make([]translation.SegmentData, len(segments))
 	for i, s := range segments {
-		data[i] = gemini.SegmentData{
-			ID:    s.ID,
-			Lines: s.Lines,
+		data[i] = translation.SegmentData{
+			ID:         s.ID,
+			Lines:      s.Lines,
+			SourceText: translation.SourceTextFromLines(s.Lines),
 		}
 	}
 	return data
 }
 
-func (t *Translator) mergeResults(original []srt.Segment, resp *gemini.ResponseData) ([]srt.Segment, error) {
+func (t *Translator) mergeResults(original []srt.Segment, resp *translation.ResponseData) ([]srt.Segment, error) {
 	expectedIDs := make(map[int]bool)
 	for _, s := range original {
 		expectedIDs[s.ID] = true
 	}
 
-	transMap := make(map[int]gemini.TranslatedSegment)
+	transMap := make(map[int]translation.TranslatedSegment)
 	for _, tr := range resp.Translations {
 		// Check for duplicate IDs in model output
 		if _, exists := transMap[tr.ID]; exists {
@@ -439,13 +667,18 @@ func (t *Translator) mergeResults(original []srt.Segment, resp *gemini.ResponseD
 		if !ok {
 			return nil, fmt.Errorf("missing translation for segment ID %d", orig.ID)
 		}
-
-		// Validation: Ensure translation is not empty if original was not empty
-		if tr.Line1 == "" && tr.Line2 == "" && len(orig.Lines) > 0 {
-			return nil, fmt.Errorf("hallucination detected: empty translation for segment ID %d", orig.ID)
+		if !t.disableSourceEcho && tr.SourceText != translation.SourceTextFromLines(orig.Lines) {
+			return nil, fmt.Errorf("source echo mismatch for segment ID %d", orig.ID)
 		}
 
-		newLines := normalizeLines(tr.Line1, tr.Line2)
+		// Validation: Ensure translation is not empty if original was not empty
+		newLines := normalizeText(tr.Text)
+		if t.geminiMode {
+			newLines = tr.Lines
+		}
+		if len(newLines) == 0 && len(orig.Lines) > 0 {
+			return nil, fmt.Errorf("hallucination detected: empty translation for segment ID %d", orig.ID)
+		}
 
 		results[i] = srt.Segment{
 			ID:        orig.ID,
@@ -458,28 +691,20 @@ func (t *Translator) mergeResults(original []srt.Segment, resp *gemini.ResponseD
 	return results, nil
 }
 
-func (t *Translator) validateResponse(resp *gemini.ResponseData) error {
-	limit := float64(t.tgtLang.DefaultCPL) * 1.5
-	for _, tr := range resp.Translations {
-		c1 := uniseg.GraphemeClusterCount(tr.Line1)
-		if float64(c1) > limit {
-			return fmt.Errorf("line 1 too long: %d chars (max %.0f) for ID %d", c1, limit, tr.ID)
-		}
-		if tr.Line2 != "" {
-			c2 := uniseg.GraphemeClusterCount(tr.Line2)
-			if float64(c2) > limit {
-				return fmt.Errorf("line 2 too long: %d chars (max %.0f) for ID %d", c2, limit, tr.ID)
-			}
-		}
+func shouldAbortTranslation(err error) bool {
+	kind, ok := apperrors.KindOf(err)
+	if !ok {
+		return false
 	}
-	return nil
+	return kind == apperrors.KindAuth || kind == apperrors.KindBadRequest
 }
 
-func retryDecision(ctx context.Context, err error, attempt, maxAttempts int) (bool, time.Duration) {
+func retryDecision(ctx context.Context, err error, attempt int, policy RetryPolicy) (bool, time.Duration) {
 	if err == nil {
 		return false, 0
 	}
-	if attempt >= maxAttempts {
+	policy = policy.Normalize()
+	if attempt >= policy.MaxAttempts {
 		return false, 0
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -488,18 +713,20 @@ func retryDecision(ctx context.Context, err error, attempt, maxAttempts int) (bo
 	if !apperrors.IsRetryable(err) {
 		return false, 0
 	}
-	base := 1 * time.Second
-	maxBackoff := 20 * time.Second
-	jitterMax := 1 * time.Second
-
-	backoff := base << (attempt - 1)
+	backoff := policy.BaseBackoff << (attempt - 1)
 	if apperrors.IsRateLimit(err) {
 		backoff = backoff * 2
 	}
-	if backoff > maxBackoff {
-		backoff = maxBackoff
+	if retryAfter, ok := apperrors.RetryAfter(err); ok && retryAfter > backoff {
+		backoff = retryAfter
 	}
-	jitter := time.Duration(rand.Int63n(int64(jitterMax)))
+	if backoff > policy.MaxBackoff {
+		backoff = policy.MaxBackoff
+	}
+	var jitter time.Duration
+	if policy.Jitter > 0 {
+		jitter = time.Duration(rand.Int63n(int64(policy.Jitter)))
+	}
 	return true, backoff + jitter
 }
 
@@ -520,7 +747,7 @@ func rampDelay(worker, concurrency int, ramp time.Duration) time.Duration {
 }
 
 // GetUsage returns the total token usage.
-func (t *Translator) GetUsage() gemini.UsageMetadata {
+func (t *Translator) GetUsage() translation.UsageMetadata {
 	t.usageMu.Lock()
 	defer t.usageMu.Unlock()
 	return t.usage
