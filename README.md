@@ -1,17 +1,16 @@
 # FoCST: Format Constrained Subtitle Translator 
 
-`focst` is a multilingual subtitle translation tool using Gemini models.
-
-- It enforces Gemini output format (two lines per segment, CPL limits) for subtitle quality.
-- It can retry only failed chunks in a separate session using a recovery log.
-- It supports both CLI and GUI workflows.
+FoCST translates subtitles in a desktop GUI or from the command line.
+The GUI uses Gemini. The CLI defaults to Gemini and also supports OpenRouter
+and a local llama.cpp server. All three modes preserve segment IDs and timing,
+share subtitle processing and support retrying failed chunks.
 
 New users: read Disclaimer, then Quick Start (GUI), then Setup, then Using the GUI.
 
 ## Disclaimer (Read First)
 
 - The software is provided "as-is" with no warranty or liability; it is not affiliated with Google, OpenAI, or other providers.
-- Third-party APIs (Gemini, OpenAI) apply their own terms, pricing, rate limits, and data policies; you are responsible for keys and costs.
+- Third-party APIs (Gemini, OpenAI, OpenRouter) apply their own terms, pricing, rate limits, and data policies; you are responsible for keys and costs.
 - You are responsible for rights, licenses, and platform compliance for any subtitle content you translate or distribute.
 - Subtitles and inputs may be sent to external APIs; local logs and recovery files may be created; keys can be stored in your OS keychain.
 - Translations can be wrong or incomplete; you must review results before use or release.
@@ -62,10 +61,18 @@ go build ./cmd/focst-gui
 
 ## Setup (API Keys and Providers)
 
-`focst` calls external APIs for translation and name extraction.
+Choose a translation mode and configure only the services you use.
 
-- Gemini API is required for translation.
-- OpenAI API is required for the `names` feature (it uses web search).
+| CLI mode | Setup | Default concurrency | Translation output |
+| --- | --- | ---: | --- |
+| `gemini` (default) | Gemini API key | 7 | Up to two lines with per-language line length guidance |
+| `openrouter` | OpenRouter API key | 1 | Text for each ID, optional original text check with `--source-echo` |
+| `local` | Running llama.cpp server or explicit launch settings | 1 | Text and an exact copy of the source per ID, checked for drift |
+
+The GUI uses its own settings and always translates with Gemini, even when
+the CLI default is Local. Name extraction is a separate web search. It uses
+OpenAI in the GUI and by default in the CLI. The CLI also supports
+`names --service openrouter`. Applying an existing `--names` file requires no search.
 
 ### GUI Setup (Recommended for beginners)
 
@@ -86,6 +93,7 @@ Recommended: store keys in your OS keychain:
 ```bash
 focst env setup --service gemini
 focst env setup --service openai
+focst env setup --service openrouter
 focst env status --service gemini
 ```
 
@@ -97,10 +105,16 @@ Key resolution order in the CLI:
 Environment variables (optional):
 - `GEMINI_API_KEY`
 - `OPENAI_API_KEY`
+- `OPENROUTER_API_KEY`
 
 Options:
 - `--allow-env` allows reading the environment variables.
 - `--env-only` ignores keychain and requires the env vars.
+
+For OpenRouter, `--openrouter-env-file PATH` or `OPENROUTER_ENV_FILE` selects
+a private file containing `OPENROUTER_API_KEY=...` before keychain lookup.
+On Unix, set its permissions to `0600`. A missing or invalid selected file
+fails the command. Omit the file selection when using `--env-only`.
 
 Costs and rate limits are your responsibility; check your provider dashboard.
 
@@ -154,21 +168,74 @@ Basic example:
 focst input.srt output.srt
 ```
 
-### Core Commands
+### Upgrading and choosing a mode
 
-- `translate` (default): translate subtitles with Gemini.
-- `repair`: resume failed chunks using a recovery log.
-- `names`: generate a character name mapping using OpenAI (requires a separate key).
-- `list`: show supported language codes.
-- `env`: manage keys in your OS keychain.
+Existing FoCST commands work without configuration. Replace `focst-cloud`
+with `focst --mode openrouter` and `focst-local` with `focst --mode local`
+for direct translations. For subcommands, put the flag after the command.
+Re-register the OpenRouter key and save the preferences you want to carry
+over. FoCST leaves both older editions' settings and keychain records alone.
+
+```bash
+focst translate input.srt output.srt --mode openrouter --reasoning-effort medium
+focst input.srt output.srt --mode local --llama-base-url http://127.0.0.1:8080/v1
+focst config set model my-model-alias --mode local
+focst config set mode local
+focst config show
+focst input.srt output.srt --mode gemini
+focst config unset mode
+```
+
+An explicit mode overrides the saved mode for one command. Without either
+setting, FoCST uses Gemini. Each mode has its own model preference.
+The same precedence applies to `--model`. An invalid mode or a failed request
+never switches services. CLI preferences live in `focst/cli.json` under the
+OS user configuration directory. Run `focst config set --help` for available keys.
+
+### Local server
+
+The default endpoint is `http://127.0.0.1:8080/v1`. Use `--model` to match
+the alias exposed by the server. Choose a trusted endpoint because it receives
+subtitle text. Local translation, glossary extraction and residue repair use that
+endpoint without looking up cloud credentials. To have FoCST start the server
+for one run, specify the executable and GGUF paths.
+
+```bash
+focst input.srt output.srt --mode local --llama-server-mode start \
+  --llama-server-bin /path/to/llama-server --model-path /path/to/model.gguf \
+  --model my-model-alias --ctx-size 16384 --parallel 1
+```
+
+FoCST stops the process it started unless you specify `--keep-llama-server`.
+An externally managed server stays running.
+
+### Glossaries, names and untranslated text
+
+OpenRouter and Local can choose sentence boundaries with the model. Select
+`--chunk-boundary-planner deterministic` for rule-based boundaries or
+`--no-sentence-aware-chunks` for fixed chunks. Model-assisted passes can add
+requests and cost. Name mappings take precedence over glossary entries.
+
+```bash
+focst glossary extract input.srt terms.json --mode local
+focst input.srt output.srt --mode local --glossary-file terms.json
+focst input.srt output.srt --mode openrouter --auto-glossary --save-glossary terms.json
+focst input.srt output.srt --mode local --repair-residue --residue-scripts auto
+focst residue detect input.srt output.srt --residue-scripts hiragana,katakana
+focst names cast.json --service openrouter --title "Example" --source ja --target ko
+```
+
+`residue detect` and `scripts` run offline. `residue repair` can correct selected
+rows using OpenRouter or Local. This check works best when the two writing
+systems differ. Review the results, especially for names.
 
 ### Common Options
 
 - `--source`, `--target`: language codes (default `ja` -> `ko`). Use `focst list` to find codes.
-- `--model`: Gemini model ID (default `gemini-4-hydrogen`).
+- `--model`: model ID or alias for the selected mode (Gemini default `gemini-4-hydrogen`).
 - `--chunk-size`, `--context-size`, `--concurrency`: performance and context tuning.
-- `--retry-on-long-line`: retry when lines exceed the CPL-based limit.
-- `--no-prompt-cpl`: disable CPL constraints in the translation prompt.
+- `--retry-on-long-line`: Gemini only, retry when lines exceed the CPL-based limit.
+- `--no-prompt-cpl`: Gemini only, disable CPL constraints in the translation prompt.
 - `--no-preprocess`, `--no-postprocess`: disable all preprocessing/postprocessing.
 - `--no-lang-preprocess`, `--no-lang-postprocess`: disable only language-specific rules.
 - `--names`: JSON mapping file for character names.
@@ -186,12 +253,15 @@ For full options, run `focst --help` or `focst <command> --help`.
 ## Session Recovery and Repair
 
 - A recovery log is created when translation ends in partial success or failure (or cancellation).
-- The log is saved next to the input file and uses this naming policy:
+- The log is saved next to the output file and uses this naming policy:
   - `basename_recovery.json`
   - `basename_recovery_0.json` to `_9.json`
   - `basename_recovery_<UUID>.json`
 - `focst repair <session_log.json>` retries only failed chunks.
-- Repair requires the log file to be in the same directory as the input file.
+- Keep relative paths to the input, output, dictionary and glossary intact. If a generated glossary was unsaved, a temporary `*.glossary.json` beside the log is needed for repair and is removed on success.
+- The CLI restores the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
+- New logs use v7. The CLI accepts FoCST v4, Local v5 and OpenRouter v5/v6. OpenRouter v5 requires `--legacy-log-defaults` to accept missing request settings. Ambiguous logs are rejected. The GUI accepts Gemini jobs only.
+- Phrase Anchors and Post-polish have been retired. Finish jobs that depended on those passes with the original edition. Logs recording anchor use are rejected.
 - Logs are written with restrictive permissions (0600). See [Security and Privacy](#security-and-privacy).
 
 ## Supported Formats and Language Behavior
@@ -202,14 +272,14 @@ Formats:
 
 Language behavior:
 - CPL/CPS profiles are per language and used for line length limits and timing correction.
-- The translator enforces a two-line output format with per-line CPL limits.
+- Gemini uses line length guidance. OpenRouter and Local return one text block per segment.
 - Preprocessing is applied only for Japanese source text.
 - Postprocessing is applied for Korean, Chinese, and Japanese targets.
 
 ## Security and Privacy
 
 - Keys can be stored in the OS keychain or kept only in memory (GUI "ONCE").
-- The CLI can read env vars only when explicitly enabled.
+- Process API keys require explicit opt-in. OpenRouter also supports selecting a private key file.
 - Logs and recovery files are written with restricted permissions (0600).
 - Dictionary files are written with restricted permissions and saved under `~/.focst/names/` (0700 directory).
 - Sensitive values are redacted in logs where possible.
@@ -217,14 +287,14 @@ Language behavior:
 
 ## Costs, Rate Limits, and Quotas
 
-- API usage is billed by the providers (Gemini/OpenAI).
+- API usage is billed by the providers (Gemini/OpenAI/OpenRouter).
 - Rate limits and quotas are enforced by providers and may cause retries or failures.
-- The CLI prints token usage and an estimated cost; this is based on embedded pricing and may be out of date.
+- Gemini and OpenAI costs use embedded estimates. OpenRouter costs reflect reported amounts, which can be incomplete or unavailable. Local translation has no cloud API charge.
 
 ## Troubleshooting / FAQ
 
-- I cannot translate: confirm a valid Gemini API key exists in keychain or set `--allow-env`/`--env-only`.
-- `names` fails: it requires an OpenAI key and uses web search; check quota and rate limits.
+- For Gemini translation, confirm a valid key exists in keychain or set `--allow-env`/`--env-only`.
+- If `names` fails, check web search support, the selected service key and quota.
 - The model is slow or unstable: try again or reduce concurrency.
 - Large subtitles are slow: all segments are loaded into memory; split large files if needed.
 - `--log-file` keeps growing: it appends; use a new path per run or rotate logs externally.
@@ -266,7 +336,7 @@ Standard USD per million input/output tokens, excluding cache and tool charges:
 
 | Model | Input | Output |
 | --- | ---: | ---: |
-| Gemini 3.8 Flash (default) | $0.75 | $3.75 |
+| Gemini 3.8 Flash | $0.75 | $3.75 |
 | Gemini 3.5 Flash-Lite | $0.30 | $2.50 |
 | Gemini 3.1 Pro Preview | $2.00 | $12.00 |
 | Gemini 4 Argon | $2.00 | $10.00 |

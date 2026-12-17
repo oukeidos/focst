@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - Unreleased
+
+- Added OpenRouter and llama.cpp translation to the FoCST CLI. Gemini remains the default and the only GUI translation mode.
+- Added independent CLI preferences, OpenRouter credentials and optional OpenRouter web search for character names.
+- Shared subtitle processing and recovery across modes. Added sentence-aware chunks, glossary generation and source-script residue detection and repair for OpenRouter and Local.
+- Added v7 recovery logs with compatibility for Gemini v4, Local v5 and OpenRouter v5/v6. See the README for migration and legacy settings.
+- Retired the separate editions' Phrase Anchors and Post-polish workflows. Standard subtitle postprocessing remains available.
+
 ## [0.1.7] - 2026-11-15
 
 ### Changed
