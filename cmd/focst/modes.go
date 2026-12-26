@@ -212,7 +212,7 @@ func flagModes(name string) string {
 		return "local"
 	case "reasoning-effort", "source-echo", "no-source-echo", "legacy-log-defaults":
 		return "openrouter"
-	case "max-tokens", "translation-timeout", "no-sentence-aware-chunks", "min-chunk-size", "max-chunk-size", "chunk-boundary-planner", "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
+	case "max-tokens", "translation-timeout", "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
 		return "openrouter/local"
 	case "allow-env", "env-only":
 		return "gemini/openrouter"

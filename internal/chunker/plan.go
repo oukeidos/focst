@@ -1,21 +1,15 @@
 package chunker
 
 import (
-	"context"
 	"fmt"
-	"strings"
-	"time"
-	"unicode/utf8"
 
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/srt"
 )
 
 const (
-	PlannerFixed           = "fixed"
-	PlannerPunctuation     = "punctuation"
-	PlannerLLM             = "llm"
-	PlannerFallbackNominal = "fallback_nominal"
+	PlannerFixed         = "fixed"
+	PlannerDeterministic = "deterministic"
 
 	PunctuationStrongTerminal = "strong_terminal"
 	PunctuationWeakTerminal   = "weak_terminal"
@@ -54,37 +48,8 @@ type PlannedChunk struct {
 	DistanceFromNominal int    `json:"distance_from_nominal"`
 }
 
-// BoundaryRequest is sent to a local model when punctuation is not decisive.
-type BoundaryRequest struct {
-	Segments             []srt.Segment
-	AllowedSplitAfterIDs []int
-}
-
-// BoundaryDecision is returned by a boundary planner.
-type BoundaryDecision struct {
-	SplitAfterID          int
-	Confidence            string
-	Reason                string
-	PromptTokens          int
-	CompletionTokens      int
-	TotalTokens           int
-	ReasoningTokens       int
-	CachedTokens          int
-	CacheWriteTokens      int
-	PromptAudioTokens     int
-	CompletionAudioTokens int
-	Cost                  float64
-	UpstreamInferenceCost float64
-	WallSeconds           float64
-}
-
-// BoundaryPlanner chooses one split_after_id from BoundaryRequest.
-type BoundaryPlanner interface {
-	PlanBoundary(ctx context.Context, request BoundaryRequest) (BoundaryDecision, error)
-}
-
 // PlanChunks builds chunks using fixed chunking or sentence-aware chunking.
-func PlanChunks(ctx context.Context, segments []srt.Segment, opts PlanOptions, planner BoundaryPlanner) ([]Chunk, ChunkPlan, error) {
+func PlanChunks(segments []srt.Segment, opts PlanOptions) ([]Chunk, ChunkPlan, error) {
 	if opts.NominalSize <= 0 {
 		return nil, ChunkPlan{}, fmt.Errorf("nominal chunk size must be greater than 0")
 	}
@@ -99,7 +64,7 @@ func PlanChunks(ctx context.Context, segments []srt.Segment, opts PlanOptions, p
 	if err != nil {
 		return nil, ChunkPlan{}, err
 	}
-	plan := buildSentenceAwarePlan(ctx, segments, normalized, planner)
+	plan := buildSentenceAwarePlan(segments, normalized)
 	chunks, err := ChunksFromPlan(segments, normalized.ContextSize, plan)
 	if err != nil {
 		return nil, ChunkPlan{}, err
@@ -175,8 +140,9 @@ func normalizeOptions(opts PlanOptions) (PlanOptions, error) {
 	return opts, nil
 }
 
-func buildSentenceAwarePlan(ctx context.Context, segments []srt.Segment, opts PlanOptions, planner BoundaryPlanner) ChunkPlan {
+func buildSentenceAwarePlan(segments []srt.Segment, opts PlanOptions) ChunkPlan {
 	plan := ChunkPlan{}
+	signals := boundarySignals(segments)
 	for start := 0; start < len(segments); {
 		remaining := len(segments) - start
 		if remaining <= opts.MaxSize {
@@ -191,133 +157,18 @@ func buildSentenceAwarePlan(ctx context.Context, segments []srt.Segment, opts Pl
 		maxEnd := start + opts.MaxSize
 		nominalEnd := start + opts.NominalSize
 
-		chosenEnd, punctuationClass, ok := choosePunctuationBoundary(segments, minEnd, maxEnd, nominalEnd)
-		plannerName := PlannerPunctuation
-		reason := "strong terminal punctuation"
-		confidence := "high"
-		if !ok {
-			chosenEnd, plannerName, punctuationClass, confidence, reason = chooseLLMBoundary(ctx, segments, start, minEnd, maxEnd, nominalEnd, planner)
-		}
-
-		pc := plannedChunkFromAbsoluteRange(len(plan.Chunks), start, chosenEnd, nominalEnd, segments, plannerName, punctuationClass)
+		chosenEnd := chooseBoundary(signals, minEnd, maxEnd, nominalEnd)
+		signal := signals[chosenEnd]
+		pc := plannedChunkFromAbsoluteRange(len(plan.Chunks), start, chosenEnd, nominalEnd, segments, PlannerDeterministic, signal.punctuation)
 		pc.AllowedMinEndID = segments[minEnd-1].ID
 		pc.AllowedMaxEndID = segments[maxEnd-1].ID
-		pc.Confidence = confidence
-		pc.SplitReason = reason
+		pc.Confidence = signal.confidence()
+		pc.SplitReason = fmt.Sprintf("punctuation=%s gap_ms=%d score=%d", signal.punctuation, signal.gap, signal.score)
 		plan.Chunks = append(plan.Chunks, pc)
 		logBoundary(pc)
 		start = chosenEnd
 	}
 	return plan
-}
-
-func choosePunctuationBoundary(segments []srt.Segment, minEnd, maxEnd, nominalEnd int) (int, string, bool) {
-	bestEnd := -1
-	bestDistance := 0
-	for end := minEnd; end <= maxEnd; end++ {
-		class := ClassifyPunctuation(segments[end-1])
-		if class != PunctuationStrongTerminal {
-			continue
-		}
-		distance := abs(end - nominalEnd)
-		if bestEnd == -1 || distance < bestDistance || (distance == bestDistance && end < bestEnd) {
-			bestEnd = end
-			bestDistance = distance
-		}
-	}
-	if bestEnd == -1 {
-		return 0, "", false
-	}
-	return bestEnd, PunctuationStrongTerminal, true
-}
-
-func chooseLLMBoundary(ctx context.Context, segments []srt.Segment, start, minEnd, maxEnd, nominalEnd int, planner BoundaryPlanner) (int, string, string, string, string) {
-	if planner == nil {
-		return nominalEnd, PlannerFallbackNominal, PunctuationNonterminal, "low", "no model boundary planner configured"
-	}
-	allowedIDs := make([]int, 0, maxEnd-minEnd+1)
-	allowedIndexByID := make(map[int]int, maxEnd-minEnd+1)
-	for end := minEnd; end <= maxEnd; end++ {
-		id := segments[end-1].ID
-		allowedIDs = append(allowedIDs, id)
-		allowedIndexByID[id] = end
-	}
-	started := time.Now()
-	decision, err := planner.PlanBoundary(ctx, BoundaryRequest{
-		Segments:             segments[start : maxEnd+1],
-		AllowedSplitAfterIDs: allowedIDs,
-	})
-	if err != nil {
-		logger.Warn("Chunk boundary planner failed",
-			"event", "chunk_boundary_planner_failed",
-			"error", err,
-			"nominal_end_id", segments[nominalEnd-1].ID,
-		)
-		return nominalEnd, PlannerFallbackNominal, PunctuationNonterminal, "low", "model planner failed"
-	}
-	end, ok := allowedIndexByID[decision.SplitAfterID]
-	if !ok {
-		logger.Warn("Chunk boundary planner returned out-of-range id",
-			"event", "chunk_boundary_planner_invalid_id",
-			"split_after_id", decision.SplitAfterID,
-			"nominal_end_id", segments[nominalEnd-1].ID,
-		)
-		return nominalEnd, PlannerFallbackNominal, PunctuationNonterminal, "low", "model planner returned invalid id"
-	}
-	class := ClassifyPunctuation(segments[end-1])
-	reason := strings.TrimSpace(decision.Reason)
-	if reason == "" {
-		reason = "model planner selected boundary"
-	}
-	confidence := strings.TrimSpace(decision.Confidence)
-	if confidence == "" {
-		confidence = "unknown"
-	}
-	wallSeconds := decision.WallSeconds
-	if wallSeconds <= 0 {
-		wallSeconds = time.Since(started).Seconds()
-	}
-	outputTokS := 0.0
-	totalTokS := 0.0
-	if wallSeconds > 0 {
-		outputTokS = float64(decision.CompletionTokens) / wallSeconds
-		totalTokS = float64(decision.TotalTokens) / wallSeconds
-	}
-	attrs := []any{
-		"event", "chunk_boundary_planner_completed",
-		"split_after_id", decision.SplitAfterID,
-		"duration_ms", int64(wallSeconds * 1000),
-		"prompt_tokens", decision.PromptTokens,
-		"completion_tokens", decision.CompletionTokens,
-		"total_tokens", decision.TotalTokens,
-	}
-	if decision.ReasoningTokens != 0 {
-		attrs = append(attrs, "reasoning_tokens", decision.ReasoningTokens)
-	}
-	if decision.CachedTokens != 0 {
-		attrs = append(attrs, "cached_tokens", decision.CachedTokens)
-	}
-	if decision.CacheWriteTokens != 0 {
-		attrs = append(attrs, "cache_write_tokens", decision.CacheWriteTokens)
-	}
-	if decision.PromptAudioTokens != 0 {
-		attrs = append(attrs, "prompt_audio_tokens", decision.PromptAudioTokens)
-	}
-	if decision.CompletionAudioTokens != 0 {
-		attrs = append(attrs, "completion_audio_tokens", decision.CompletionAudioTokens)
-	}
-	if decision.Cost != 0 {
-		attrs = append(attrs, "cost", decision.Cost)
-	}
-	if decision.UpstreamInferenceCost != 0 {
-		attrs = append(attrs, "upstream_inference_cost", decision.UpstreamInferenceCost)
-	}
-	attrs = append(attrs,
-		"output_tok_s", outputTokS,
-		"total_tok_s", totalTokS,
-	)
-	logger.Info("Chunk boundary planner completed", attrs...)
-	return end, PlannerLLM, class, confidence, reason
 }
 
 func plannedChunkFromRange(index, startIndex, endIndex, nominalEndIndex int, target []srt.Segment, planner, punctuationClass string) PlannedChunk {
@@ -361,68 +212,6 @@ func logBoundary(pc PlannedChunk) {
 		"allowed_min_end_id", pc.AllowedMinEndID,
 		"allowed_max_end_id", pc.AllowedMaxEndID,
 	)
-}
-
-// ClassifyPunctuation classifies the final punctuation of one subtitle segment.
-func ClassifyPunctuation(segment srt.Segment) string {
-	text := strings.TrimSpace(strings.Join(segment.Lines, " "))
-	if text == "" {
-		return PunctuationNonterminal
-	}
-	return classifyTextPunctuation(text)
-}
-
-func classifyTextPunctuation(text string) string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return PunctuationNonterminal
-	}
-	if strings.HasSuffix(text, "...") || strings.HasSuffix(text, "…") {
-		return PunctuationWeakTerminal
-	}
-	text = trimClosingMarks(text)
-	if strings.HasSuffix(text, "...") || strings.HasSuffix(text, "…") {
-		return PunctuationWeakTerminal
-	}
-	r, _ := utf8.DecodeLastRuneInString(text)
-	switch r {
-	case '.', '?', '!', '。', '？', '！':
-		return PunctuationStrongTerminal
-	case '-', '—', '–':
-		return PunctuationWeakTerminal
-	default:
-		return PunctuationNonterminal
-	}
-}
-
-func trimClosingMarks(text string) string {
-	for {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			return text
-		}
-		r, size := utf8.DecodeLastRuneInString(text)
-		if !isClosingMark(r) {
-			return text
-		}
-		text = text[:len(text)-size]
-	}
-}
-
-func isClosingMark(r rune) bool {
-	switch r {
-	case '"', '\'', ')', ']', '}', '」', '』', '”', '’':
-		return true
-	default:
-		return false
-	}
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func abs(v int) int {

@@ -114,7 +114,6 @@ type Translator struct {
 	contextSize           int
 	concurrency           int
 	planOptions           chunker.PlanOptions
-	planner               chunker.BoundaryPlanner
 	savedPlan             *chunker.ChunkPlan
 	lastPlan              chunker.ChunkPlan
 	usage                 translation.UsageMetadata
@@ -208,7 +207,7 @@ func (t *Translator) SetSourceEchoRequired(required bool) {
 }
 
 // SetChunkPlanning configures sentence-aware chunk planning.
-func (t *Translator) SetChunkPlanning(options chunker.PlanOptions, planner chunker.BoundaryPlanner) {
+func (t *Translator) SetChunkPlanning(options chunker.PlanOptions) {
 	if options.NominalSize <= 0 {
 		options.NominalSize = t.chunkSize
 	}
@@ -216,7 +215,6 @@ func (t *Translator) SetChunkPlanning(options chunker.PlanOptions, planner chunk
 		options.ContextSize = t.contextSize
 	}
 	t.planOptions = options
-	t.planner = planner
 }
 
 // SetChunkPlan reuses a previously saved chunk plan, typically during repair.
@@ -291,7 +289,7 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 	defer cancelRun()
 	t.client.SetSystemInstruction(t.baseSystemPrompt())
 
-	chunks, plan, err := t.planChunks(runCtx, segments)
+	chunks, plan, err := t.planChunks(segments)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -599,7 +597,7 @@ func (t *Translator) TranslateChunks(ctx context.Context, segments []srt.Segment
 	return translatedSegments, failedChunkIndices, nil
 }
 
-func (t *Translator) planChunks(ctx context.Context, segments []srt.Segment) ([]chunker.Chunk, chunker.ChunkPlan, error) {
+func (t *Translator) planChunks(segments []srt.Segment) ([]chunker.Chunk, chunker.ChunkPlan, error) {
 	if t.savedPlan != nil {
 		chunks, err := chunker.ChunksFromPlan(segments, t.contextSize, *t.savedPlan)
 		if err != nil {
@@ -612,7 +610,7 @@ func (t *Translator) planChunks(ctx context.Context, segments []srt.Segment) ([]
 		options.NominalSize = t.chunkSize
 	}
 	options.ContextSize = t.contextSize
-	return chunker.PlanChunks(ctx, segments, options, t.planner)
+	return chunker.PlanChunks(segments, options)
 }
 
 func (t *Translator) prepareRequest(chunk chunker.Chunk) translation.RequestData {

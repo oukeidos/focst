@@ -56,6 +56,7 @@ func (a *focstApp) startTranslation(inputPath string) {
 		Model:               a.config.Model,
 		GeminiThinkingLevel: a.config.ThinkingLevel,
 		ChunkSize:           a.config.ChunkSize,
+		SentenceAwareChunks: true,
 		ContextSize:         a.config.ContextSize,
 		Concurrency:         a.config.Concurrency,
 		RetryOnLongLines:    a.config.RetryOnLongLines,

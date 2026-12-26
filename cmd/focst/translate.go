@@ -97,7 +97,7 @@ func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().BoolVar(&opts.noSentenceAwareChunks, "no-sentence-aware-chunks", false, "Use exact fixed-size chunks without sentence-aware boundary planning")
 	cmd.Flags().IntVar(&opts.minChunkSize, "min-chunk-size", 0, "Minimum target chunk size for sentence-aware planning (default: chunk-size - 10)")
 	cmd.Flags().IntVar(&opts.maxChunkSize, "max-chunk-size", 0, "Maximum target chunk size for sentence-aware planning (default: chunk-size + 10)")
-	cmd.Flags().StringVar(&opts.chunkBoundaryPlanner, "chunk-boundary-planner", pipeline.ChunkBoundaryPlannerLLM, "Boundary planner: llm, deterministic, or off")
+	cmd.Flags().StringVar(&opts.chunkBoundaryPlanner, "chunk-boundary-planner", pipeline.ChunkBoundaryPlannerDeterministic, "Boundary planner: deterministic or off")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite output file without asking")
 	cmd.Flags().StringVar(&opts.logFilePath, "log-file", "", "Path to save machine-readable JSONL logs")
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Path to character name mapping JSON file")
@@ -187,7 +187,7 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.ChunkSize = opts.chunkSize
 	cfg.ContextSize = opts.contextSize
 	cfg.Concurrency = opts.concurrency
-	cfg.SentenceAwareChunks = cfg.Provider != pipeline.ProviderGemini && !opts.noSentenceAwareChunks && opts.chunkBoundaryPlanner != pipeline.ChunkBoundaryPlannerOff
+	cfg.SentenceAwareChunks = !opts.noSentenceAwareChunks && opts.chunkBoundaryPlanner != pipeline.ChunkBoundaryPlannerOff
 	cfg.MinChunkSize = opts.minChunkSize
 	cfg.MaxChunkSize = opts.maxChunkSize
 	cfg.ChunkBoundaryPlanner = opts.chunkBoundaryPlanner

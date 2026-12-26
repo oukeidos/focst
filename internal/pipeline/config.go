@@ -118,7 +118,6 @@ const (
 
 	ChunkBoundaryPlannerOff           = "off"
 	ChunkBoundaryPlannerDeterministic = "deterministic"
-	ChunkBoundaryPlannerLLM           = "llm"
 )
 
 func ClampConcurrency(value int) (int, bool) {
@@ -155,7 +154,6 @@ func (c Config) Normalize() (Config, []string) {
 		if c.Model == "" {
 			c.Model = metadata.DefaultGeminiModel
 		}
-		c.ChunkBoundaryPlanner = ChunkBoundaryPlannerOff
 	case ProviderOpenRouter:
 		if c.BaseURL == "" {
 			c.BaseURL = openrouter.OpenRouterBaseURL
@@ -201,7 +199,10 @@ func (c Config) Normalize() (Config, []string) {
 	}
 	c.OpenRouterReasoningEffort = strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort))
 	if c.ChunkBoundaryPlanner == "" {
-		c.ChunkBoundaryPlanner = ChunkBoundaryPlannerLLM
+		c.ChunkBoundaryPlanner = ChunkBoundaryPlannerDeterministic
+	}
+	if c.ChunkBoundaryPlanner == ChunkBoundaryPlannerOff {
+		c.SentenceAwareChunks = false
 	}
 	if clamped, changed := ClampConcurrency(c.Concurrency); changed {
 		notes = append(notes, fmt.Sprintf("concurrency clamped from %d to %d (max %d)", c.Concurrency, clamped, MaxConcurrency))
@@ -241,7 +242,7 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.APIKey) == "" {
 			return fmt.Errorf("API key is required")
 		}
-		if c.AutoGlossary || c.GlossaryPath != "" || c.RepairResidue || c.SentenceAwareChunks {
+		if c.AutoGlossary || c.GlossaryPath != "" || c.RepairResidue {
 			return fmt.Errorf("selected feature requires openrouter or local")
 		}
 	case ProviderLocal, ProviderOpenRouter:
@@ -332,7 +333,7 @@ func (c Config) Validate() error {
 		}
 	}
 	switch c.ChunkBoundaryPlanner {
-	case ChunkBoundaryPlannerOff, ChunkBoundaryPlannerDeterministic, ChunkBoundaryPlannerLLM:
+	case ChunkBoundaryPlannerOff, ChunkBoundaryPlannerDeterministic:
 	default:
 		return fmt.Errorf("invalid chunk boundary planner: %s", c.ChunkBoundaryPlanner)
 	}

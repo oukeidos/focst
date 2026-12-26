@@ -64,11 +64,7 @@ func RunGlossaryExtraction(ctx context.Context, cfg Config) (GlossaryExtractionR
 		return GlossaryExtractionResult{}, err
 	}
 	defer closeClient()
-	var boundaryPlanner chunker.BoundaryPlanner
-	if cfg.SentenceAwareChunks && cfg.ChunkBoundaryPlanner == ChunkBoundaryPlannerLLM {
-		boundaryPlanner = client
-	}
-	_, plan, err := chunker.PlanChunks(ctx, segments, cfg.ChunkPlanOptions(), boundaryPlanner)
+	_, plan, err := chunker.PlanChunks(segments, cfg.ChunkPlanOptions())
 	if err != nil {
 		return GlossaryExtractionResult{}, fmt.Errorf("failed to plan glossary chunks: %w", err)
 	}

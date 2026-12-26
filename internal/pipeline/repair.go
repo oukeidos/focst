@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/language"
@@ -108,25 +107,13 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	}
 	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
 	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
-	tr, client, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
+	tr, _, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
 	if err != nil {
 		return RepairResult{}, err
 	}
 	defer closeClient()
 	if runtimeLog.ChunkPlan != nil {
 		tr.SetChunkPlan(*runtimeLog.ChunkPlan)
-	} else if runtimeLog.SentenceAwareChunks {
-		var boundaryPlanner chunker.BoundaryPlanner
-		if runtimeLog.ChunkBoundaryPlanner == ChunkBoundaryPlannerLLM {
-			boundaryPlanner = client
-		}
-		tr.SetChunkPlanning(chunker.PlanOptions{
-			NominalSize:         runtimeLog.ChunkSize,
-			MinSize:             runtimeLog.MinChunkSize,
-			MaxSize:             runtimeLog.MaxChunkSize,
-			ContextSize:         runtimeLog.ContextSize,
-			EnableSentenceAware: runtimeLog.ChunkBoundaryPlanner != ChunkBoundaryPlannerOff,
-		}, boundaryPlanner)
 	}
 	var glossaryMapping map[string]string
 	if runtimeLog.GlossaryPath != "" {

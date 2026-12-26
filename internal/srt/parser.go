@@ -19,6 +19,7 @@ type Segment struct {
 	StartTime string // Format: 00:00:00,000 (standardized for internal use)
 	EndTime   string
 	Lines     []string
+	VoiceName string `json:"-"` // WebVTT cue metadata for boundary selection only.
 }
 
 // Load reads subtitles from a file and returns them as a slice of Segment.
@@ -76,7 +77,13 @@ func fromAstisub(subs *astisub.Subtitles) []Segment {
 	segments := make([]Segment, 0, len(subs.Items))
 	for i, item := range subs.Items {
 		lines := make([]string, 0, len(item.Lines))
-		for _, l := range item.Lines {
+		var voice string
+		for j, l := range item.Lines {
+			if j == 0 {
+				voice = l.VoiceName
+			} else if voice != l.VoiceName {
+				voice = ""
+			}
 			lines = append(lines, l.String())
 		}
 
@@ -85,6 +92,7 @@ func fromAstisub(subs *astisub.Subtitles) []Segment {
 			StartTime: formatDuration(item.StartAt),
 			EndTime:   formatDuration(item.EndAt),
 			Lines:     lines,
+			VoiceName: voice,
 		})
 	}
 	return segments

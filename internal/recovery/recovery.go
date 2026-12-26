@@ -106,7 +106,7 @@ func (log *SessionLog) Validate() error {
 	default:
 		return fmt.Errorf("unsupported log_version: %d", log.LogVersion)
 	}
-	if log.Provider == "gemini" && (log.SentenceAwareChunks || log.GlossaryPath != "") {
+	if log.Provider == "gemini" && log.GlossaryPath != "" {
 		return fmt.Errorf("invalid Gemini recovery settings")
 	}
 	if log.LogVersion >= 6 && log.RequestSettings == nil {
@@ -180,15 +180,7 @@ func (log *SessionLog) Validate() error {
 		if log.MinChunkSize > log.MaxChunkSize {
 			return fmt.Errorf("invalid chunk range: min_chunk_size %d > max_chunk_size %d", log.MinChunkSize, log.MaxChunkSize)
 		}
-		if log.ChunkBoundaryPlanner == "local-llm" {
-			log.ChunkBoundaryPlanner = "llm"
-		}
-		if log.ChunkBoundaryPlanner == "" {
-			log.ChunkBoundaryPlanner = "llm"
-		}
-		switch log.ChunkBoundaryPlanner {
-		case "off", "deterministic", "llm":
-		default:
+		if log.ChunkBoundaryPlanner != "deterministic" {
 			return fmt.Errorf("invalid chunk_boundary_planner: %s", log.ChunkBoundaryPlanner)
 		}
 		if log.ChunkPlan == nil {

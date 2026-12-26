@@ -237,10 +237,9 @@ An externally managed server stays running. For a different port, use
 
 ### Glossaries, names and untranslated text
 
-OpenRouter and Local can choose sentence boundaries with the model. Select
-`--chunk-boundary-planner deterministic` for rule-based boundaries or
-`--no-sentence-aware-chunks` for fixed chunks. Model-assisted passes can add
-requests and cost. Name mappings take precedence over glossary entries.
+All translation modes choose chunk boundaries locally using punctuation,
+cue timing and continuation marks. No model requests are used for splitting.
+Use `--no-sentence-aware-chunks` for fixed chunks. Name mappings take precedence over glossary entries.
 
 ```bash
 focst glossary extract input.srt terms.json --mode local

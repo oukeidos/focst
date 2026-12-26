@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Unified subtitle chunking across all modes using punctuation and cue timing, removing model requests for boundary selection and the `llm` planner option. Sessions saved with the model-based planner must be resumed in the previous version.
 - Added Gemini thinking level selection to the CLI and GUI and preserved the selected level when resuming a translation.
 
 ## [0.2.0] - 2026-12-17

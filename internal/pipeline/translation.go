@@ -116,11 +116,7 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 		return TranslationResult{}, err
 	}
 	defer closeClient()
-	var boundaryPlanner chunker.BoundaryPlanner
-	if cfg.SentenceAwareChunks && cfg.ChunkBoundaryPlanner == ChunkBoundaryPlannerLLM {
-		boundaryPlanner = client
-	}
-	tr.SetChunkPlanning(cfg.ChunkPlanOptions(), boundaryPlanner)
+	tr.SetChunkPlanning(cfg.ChunkPlanOptions())
 	var glossaryMapping map[string]string
 	effectiveGlossaryPath := cfg.GlossaryPath
 	glossaryChecksum := ""
@@ -131,7 +127,7 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 		if err := confirmGeneratedGlossaryOverwrite(cfg); err != nil {
 			return TranslationResult{}, err
 		}
-		_, planned, err := chunker.PlanChunks(ctx, segments, cfg.ChunkPlanOptions(), boundaryPlanner)
+		_, planned, err := chunker.PlanChunks(segments, cfg.ChunkPlanOptions())
 		if err != nil {
 			return TranslationResult{}, err
 		}
@@ -198,9 +194,9 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 		}
 		attrs = append(attrs, "gemini_thinking_level", level)
 	} else {
-		attrs = append(attrs, "max_tokens", cfg.MaxTokens, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout),
-			"sentence_aware_chunks", cfg.SentenceAwareChunks, "chunk_boundary_planner", cfg.ChunkBoundaryPlanner, "min_chunk_size", cfg.MinChunkSize, "max_chunk_size", cfg.MaxChunkSize)
+		attrs = append(attrs, "max_tokens", cfg.MaxTokens, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout))
 	}
+	attrs = append(attrs, "sentence_aware_chunks", cfg.SentenceAwareChunks, "chunk_boundary_planner", cfg.ChunkBoundaryPlanner, "min_chunk_size", cfg.MinChunkSize, "max_chunk_size", cfg.MaxChunkSize)
 	if cfg.Provider == ProviderOpenRouter {
 		attrs = append(attrs, "openrouter_reasoning_enabled", optionalBoolLogValue(cfg.OpenRouterReasoningEnabled),
 			"openrouter_reasoning_effort", cfg.OpenRouterReasoningEffort, "openrouter_reasoning_budget", cfg.OpenRouterReasoningMaxTokens)

@@ -10,17 +10,14 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/apperrors"
-	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/httpclient"
-	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translation"
 )
 
 const (
-	DefaultBaseURL          = "https://openrouter.ai/api/v1"
-	DefaultModel            = "openai/gpt-5.6-sol"
-	DefaultMaxTokens        = 8192
-	DefaultPlannerMaxTokens = 192
+	DefaultBaseURL   = "https://openrouter.ai/api/v1"
+	DefaultModel     = "openai/gpt-5.6-sol"
+	DefaultMaxTokens = 8192
 	// DefaultTranslationTimeout disables per-request timeout for long model responses.
 	DefaultTranslationTimeout time.Duration = 0
 
@@ -330,135 +327,6 @@ func (c *Client) CompleteJSONWithOptions(ctx context.Context, systemPrompt, user
 	}, nil
 }
 
-// PlanBoundary asks the local model to choose one split_after_id for a subtitle chunk boundary.
-func (c *Client) PlanBoundary(ctx context.Context, request chunker.BoundaryRequest) (chunker.BoundaryDecision, error) {
-	if len(request.Segments) == 0 {
-		return chunker.BoundaryDecision{}, fmt.Errorf("boundary planner request has no segments")
-	}
-	if len(request.AllowedSplitAfterIDs) == 0 {
-		return chunker.BoundaryDecision{}, fmt.Errorf("boundary planner request has no allowed split ids")
-	}
-
-	userPayload := boundaryPlannerPayload{
-		Task:       "choose_one_split_after_id",
-		Segments:   toBoundarySegments(request.Segments),
-		Rule:       "Choose the segment id after which the viewing flow is least interrupted and the previous chunk has completed its current thought.",
-		Constraint: "Choose one split_after_id from the listed segment ids, except the final listed id.",
-		Output: map[string]string{
-			"split_after_id": "the segment id after which to split",
-		},
-	}
-	requestJSON, err := json.Marshal(userPayload)
-	if err != nil {
-		return chunker.BoundaryDecision{}, fmt.Errorf("failed to marshal boundary planner request: %w", err)
-	}
-
-	payload := chatCompletionRequest{
-		Model: c.model,
-		Messages: []chatMessage{
-			{Role: "system", Content: "You are a subtitle editor choosing a chunk boundary. Return only JSON."},
-			{Role: "user", Content: string(requestJSON)},
-		},
-		MaxTokens:      DefaultPlannerMaxTokens,
-		ResponseFormat: c.jsonResponseFormat("chunk_boundary", boundarySchema(request.AllowedSplitAfterIDs)),
-		Reasoning:      c.reasoning,
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return chunker.BoundaryDecision{}, fmt.Errorf("failed to marshal boundary planner payload: %w", err)
-	}
-
-	httpReq, err := c.newChatCompletionRequest(ctx, body)
-	if err != nil {
-		return chunker.BoundaryDecision{}, fmt.Errorf("failed to create boundary planner request: %w", err)
-	}
-
-	started := time.Now()
-	respBody, resp, err := httpclient.DoAndRead(httpclient.GetDefaultClient(), httpReq)
-	wallSeconds := time.Since(started).Seconds()
-	if err != nil {
-		return chunker.BoundaryDecision{}, apperrors.Transient(fmt.Errorf("boundary planner request failed: %w", err))
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return chunker.BoundaryDecision{}, apperrors.Validation(fmt.Errorf("boundary planner status=%s body=%s", resp.Status, string(respBody)))
-	}
-
-	var completion chatCompletionResponse
-	if err := json.Unmarshal(respBody, &completion); err != nil {
-		return chunker.BoundaryDecision{}, apperrors.Validation(fmt.Errorf("failed to decode boundary planner response: %w", err))
-	}
-	if len(completion.Choices) == 0 {
-		return chunker.BoundaryDecision{}, apperrors.Validation(fmt.Errorf("boundary planner response had no choices"))
-	}
-
-	var response boundaryPlannerResponse
-	content := completion.Choices[0].Message.Content
-	if err := json.Unmarshal([]byte(content), &response); err != nil {
-		return chunker.BoundaryDecision{}, apperrors.Validation(fmt.Errorf("failed to unmarshal boundary planner content: %w", err))
-	}
-	usage := usageMetadata(completion.Usage)
-	return chunker.BoundaryDecision{
-		SplitAfterID:          response.SplitAfterID,
-		PromptTokens:          usage.PromptTokenCount,
-		CompletionTokens:      usage.CandidatesTokenCount,
-		TotalTokens:           usage.TotalTokenCount,
-		ReasoningTokens:       usage.ReasoningTokenCount,
-		CachedTokens:          usage.CachedTokenCount,
-		CacheWriteTokens:      usage.CacheWriteTokenCount,
-		PromptAudioTokens:     usage.PromptAudioTokenCount,
-		CompletionAudioTokens: usage.CompletionAudioTokenCount,
-		Cost:                  usage.Cost,
-		UpstreamInferenceCost: usage.UpstreamInferenceCost,
-		WallSeconds:           wallSeconds,
-	}, nil
-}
-
-func boundarySchema(allowedIDs []int) map[string]any {
-	enum := make([]any, 0, len(allowedIDs))
-	for _, id := range allowedIDs {
-		enum = append(enum, id)
-	}
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"required":             []string{"split_after_id"},
-		"properties": map[string]any{
-			"split_after_id": map[string]any{
-				"type": "integer",
-				"enum": enum,
-			},
-		},
-	}
-}
-
-type boundaryPlannerPayload struct {
-	Task       string            `json:"task"`
-	Segments   []boundarySegment `json:"segments"`
-	Rule       string            `json:"rule"`
-	Constraint string            `json:"constraint"`
-	Output     map[string]string `json:"output"`
-}
-
-type boundarySegment struct {
-	ID   int    `json:"id"`
-	Text string `json:"text"`
-}
-
-type boundaryPlannerResponse struct {
-	SplitAfterID int `json:"split_after_id"`
-}
-
-func toBoundarySegments(segments []srt.Segment) []boundarySegment {
-	data := make([]boundarySegment, len(segments))
-	for i, segment := range segments {
-		data[i] = boundarySegment{
-			ID:   segment.ID,
-			Text: strings.Join(segment.Lines, " "),
-		}
-	}
-	return data
-}
-
 type chatCompletionRequest struct {
 	Model          string            `json:"model"`
 	Messages       []chatMessage     `json:"messages"`
@@ -535,7 +403,6 @@ func usageMetadata(usage chatCompletionUsage) translation.UsageMetadata {
 var _ translation.Translator = (*Client)(nil)
 var _ translation.TextCompleter = (*Client)(nil)
 var _ translation.TextCompleterWithOptions = (*Client)(nil)
-var _ chunker.BoundaryPlanner = (*Client)(nil)
 
 func (c *Client) newChatCompletionRequest(ctx context.Context, body []byte) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))

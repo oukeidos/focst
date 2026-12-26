@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/localllm"
@@ -44,7 +43,6 @@ func requestSettings(cfg Config) *recovery.RequestSettings {
 type TextClient interface {
 	translation.Translator
 	translation.TextCompleter
-	chunker.BoundaryPlanner
 	residue.JSONCompleter
 }
 
