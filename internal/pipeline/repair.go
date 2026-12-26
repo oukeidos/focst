@@ -259,6 +259,9 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 		logger.Warn("Legacy log: using current request settings for controls absent from log")
 		return cfg, nil
 	}
+	if cfg.Provider == ProviderGemini && !cfg.RepairOverrides["thinking-level"] {
+		cfg.GeminiThinkingLevel = r.GeminiThinkingLevel
+	}
 	if !cfg.RepairOverrides["openrouter-reasoning-enabled"] {
 		cfg.OpenRouterReasoningEnabled = nil
 		if r.Reasoning != nil {

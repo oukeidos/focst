@@ -79,6 +79,8 @@ func TestRejectOptionsBeforeAuth(t *testing.T) {
 	stubs, restore := withKeyStubs(t, false, "", "", "")
 	defer restore()
 	for _, tc := range [][]string{
+		{"--thinking-level", "none"}, {"--model", "gemini-4-carbon", "--thinking-level", "xhigh"},
+		{"--mode", "local", "--thinking-level", "low"}, {"--mode", "openrouter", "--thinking-level", "high"},
 		{"--mode="}, {"--mode", "typo"}, {"--auto-glossary"}, {"--llama-server-mode", "start"}, {"--mode", "local", "--source-echo"}, {"--mode", "openrouter", "--no-prompt-cpl"}, {"--mode", "local", "--reasoning-effort", "high"}, {"--mode", "local", "--env-only"}, {"--post-polish"}, {"--auto-phrase-anchors"},
 	} {
 		for _, prefix := range [][]string{nil, {"translate"}} {
@@ -162,17 +164,42 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	wantModels := []string{"gemini-4-hydrogen", "gemini-4-hydrogen", "gemini-custom-saved", "gemini-custom-once"}
+	cases := []struct {
+		model, level string
+	}{
+		{"gemini-4-hydrogen", ""},
+		{"gemini-4-hydrogen", "LOW"},
+		{"gemini-custom-saved", "MEDIUM"},
+		{"gemini-helium", "XHIGH"},
+		{"gemini-custom-saved", ""},
+		{"gemini-helium", "MINIMAL"},
+		{"gemini-custom-saved", "HIGH"},
+		{"gemini-helium", ""},
+	}
 	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockAPITransport(func(r *http.Request) (*http.Response, error) {
 		i := int(calls.Add(1)) - 1
-		if i >= len(wantModels) || !strings.HasSuffix(r.URL.Path, "/models/"+wantModels[i]+":generateContent") {
-			t.Errorf("unexpected model %s", r.URL.Path)
+		if i >= len(cases) || !strings.HasSuffix(r.URL.Path, "/models/"+cases[i].model+":generateContent") {
+			return nil, fmt.Errorf("unexpected model %s", r.URL.Path)
 		}
 		var body struct {
-			Contents []struct{ Parts []struct{ Text string } }
+			Contents         []struct{ Parts []struct{ Text string } }
+			GenerationConfig map[string]json.RawMessage
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			return nil, err
+		}
+		if _, ok := body.GenerationConfig["temperature"]; ok {
+			t.Errorf("unexpected temperature for %s", cases[i].model)
+		}
+		raw, sent := body.GenerationConfig["thinkingConfig"]
+		var thinking struct{ ThinkingLevel string }
+		if sent {
+			if err := json.Unmarshal(raw, &thinking); err != nil {
+				return nil, err
+			}
+		}
+		if sent != (cases[i].level != "") || thinking.ThinkingLevel != cases[i].level {
+			t.Errorf("request %d: thinkingConfig = %s, want level %q", i, raw, cases[i].level)
 		}
 		req := body.Contents[0].Parts[0].Text
 		if !strings.Contains(req, `"lines":["Hello","world"]`) || strings.Contains(req, "source_text") {
@@ -182,16 +209,25 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 		payload := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":%q}]},"finishReason":"STOP"}]}`, content)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload)), Request: r}, nil
 	})})()
-	for i := range wantModels {
+	for i := range cases {
 		out := filepath.Join(dir, fmt.Sprintf("out%d.srt", i))
 		args := []string{input, out, "--env-only", "--no-preprocess", "--no-postprocess", "--concurrency", "1"}
 		switch i {
 		case 1:
 			mustCLI(t, "config", "set", "mode", "local")
+			args = append(args, "--thinking-level", "low")
 		case 2:
 			mustCLI(t, "config", "set", "model", "gemini-custom-saved", "--mode", "gemini")
-		case 3:
-			args = append(args, "--model", "gemini-custom-once")
+			mustCLI(t, "config", "set", "thinking-level", "medium", "--mode", "gemini")
+		case 3, 5:
+			args = append(args, "--model", "gemini-helium", "--thinking-level", strings.ToLower(cases[i].level))
+		case 4:
+			args = append(args, "--thinking-level=")
+		case 6:
+			args = append(args, "--thinking-level", "high")
+		case 7:
+			mustCLI(t, "config", "unset", "thinking-level", "--mode", "gemini")
+			args = append(args, "--model", "gemini-helium")
 		}
 		if i > 0 {
 			args = append([]string{"translate", "--mode", "gemini"}, args...)
@@ -202,7 +238,7 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 			t.Fatal(string(data), err)
 		}
 	}
-	if int(calls.Load()) != len(wantModels) {
+	if int(calls.Load()) != len(cases) {
 		t.Fatal("unexpected Gemini request count")
 	}
 }

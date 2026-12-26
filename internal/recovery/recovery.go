@@ -21,13 +21,14 @@ import (
 // SessionLog stores the state of a translation session for later repair.
 // RequestSettings contains replayable request controls, never credentials.
 type RequestSettings struct {
-	Reasoning          *openrouter.ReasoningOptions `json:"reasoning,omitempty"`
-	SourceEcho         bool                         `json:"source_echo"`
-	TranslationTimeout time.Duration                `json:"translation_timeout_ns"`
-	RetryAttempts      int                          `json:"retry_attempts"`
-	RetryBaseBackoff   time.Duration                `json:"retry_base_backoff_ns"`
-	RetryMaxBackoff    time.Duration                `json:"retry_max_backoff_ns"`
-	RetryJitter        time.Duration                `json:"retry_jitter_ns"`
+	GeminiThinkingLevel string                       `json:"gemini_thinking_level,omitempty"`
+	Reasoning           *openrouter.ReasoningOptions `json:"reasoning,omitempty"`
+	SourceEcho          bool                         `json:"source_echo"`
+	TranslationTimeout  time.Duration                `json:"translation_timeout_ns"`
+	RetryAttempts       int                          `json:"retry_attempts"`
+	RetryBaseBackoff    time.Duration                `json:"retry_base_backoff_ns"`
+	RetryMaxBackoff     time.Duration                `json:"retry_max_backoff_ns"`
+	RetryJitter         time.Duration                `json:"retry_jitter_ns"`
 }
 
 type SessionLog struct {

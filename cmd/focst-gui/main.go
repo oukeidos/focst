@@ -835,16 +835,40 @@ func (a *focstApp) showSettingsWindow() {
 
 	// --- 4. Models Tab ---
 	models := metadata.GeminiModelIDs()
-	modelSelect := widget.NewSelect(models, func(s string) {
-		a.config.Model = s
-		a.saveConfig()
-	})
+	modelSelect := widget.NewSelect(models, nil)
 	modelSelect.SetSelected(a.config.Model)
+
+	const defaultThinking = "Model default"
+	thinkingOptions := func(model string) []string {
+		return append([]string{defaultThinking}, metadata.GeminiThinkingLevels(model)...)
+	}
+	thinkingSelect := widget.NewSelect(thinkingOptions(a.config.Model), nil)
+	if a.config.ThinkingLevel == "" {
+		thinkingSelect.SetSelected(defaultThinking)
+	} else {
+		thinkingSelect.SetSelected(a.config.ThinkingLevel)
+	}
+	thinkingSelect.OnChanged = func(level string) {
+		if level == defaultThinking {
+			level = ""
+		}
+		a.config.ThinkingLevel = level
+		a.saveConfig()
+	}
+	modelSelect.OnChanged = func(model string) {
+		a.config.Model = model
+		thinkingSelect.SetOptions(thinkingOptions(model))
+		if metadata.ValidateGeminiThinkingLevel(model, a.config.ThinkingLevel) != nil {
+			thinkingSelect.SetSelected(defaultThinking)
+		}
+		a.saveConfig()
+	}
 
 	modelsTab := container.NewPadded(container.NewVBox(
 		widget.NewLabelWithStyle("Model Selection", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		widget.NewForm(
 			widget.NewFormItem("Completion Model", modelSelect),
+			widget.NewFormItem("Thinking Level", thinkingSelect),
 		),
 	))
 

@@ -13,11 +13,12 @@ import (
 )
 
 type AppConfig struct {
-	SourceLang   string
-	TargetLang   string
-	Model        string
-	LastDict     string
-	NamesMapping map[string]string
+	SourceLang    string
+	TargetLang    string
+	Model         string
+	ThinkingLevel string
+	LastDict      string
+	NamesMapping  map[string]string
 
 	// Advanced Settings
 	ChunkSize           int
@@ -48,6 +49,10 @@ func (a *focstApp) loadConfig() {
 	a.config.TargetLang = prefs.StringWithFallback("TargetLang", "ko")
 	savedModel := prefs.StringWithFallback("Model", defaultGUIModel)
 	a.config.Model = normalizeGeminiModel(savedModel)
+	a.config.ThinkingLevel = prefs.String("ThinkingLevel")
+	if metadata.ValidateGeminiThinkingLevel(a.config.Model, a.config.ThinkingLevel) != nil {
+		a.config.ThinkingLevel = ""
+	}
 	if a.config.Model != savedModel {
 		prefs.SetString("Model", a.config.Model)
 	}
@@ -127,6 +132,7 @@ func (a *focstApp) saveConfig() {
 	prefs.SetString("SourceLang", a.config.SourceLang)
 	prefs.SetString("TargetLang", a.config.TargetLang)
 	prefs.SetString("Model", a.config.Model)
+	prefs.SetString("ThinkingLevel", a.config.ThinkingLevel)
 	prefs.SetString("LastDict", a.config.LastDict)
 
 	// Advanced

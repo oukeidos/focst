@@ -135,3 +135,21 @@ func TestCloudRepairRejectsAmbiguousAndLegacySettings(t *testing.T) {
 		t.Fatal(got.Model, err)
 	}
 }
+
+func TestGeminiRepairThinkingLevel(t *testing.T) {
+	cfg := Config{Provider: ProviderGemini, GeminiThinkingLevel: "low"}
+	log := recovery.SessionLog{Provider: ProviderGemini, Model: "gemini-helium", LogVersion: recovery.CurrentLogVersion, RequestSettings: requestSettings(cfg)}
+	cfg.GeminiThinkingLevel = "high"
+	got, err := restoreRequestSettings(cfg, log)
+	if err != nil || got.GeminiThinkingLevel != "low" {
+		t.Fatalf("restore level = %q, err = %v", got.GeminiThinkingLevel, err)
+	}
+	cfg.RepairOverrides = map[string]bool{"thinking-level": true}
+	for _, level := range []string{"high", ""} {
+		cfg.GeminiThinkingLevel = level
+		got, err := restoreRequestSettings(cfg, log)
+		if err != nil || got.GeminiThinkingLevel != level {
+			t.Fatalf("override %q: level = %q, err = %v", level, got.GeminiThinkingLevel, err)
+		}
+	}
+}

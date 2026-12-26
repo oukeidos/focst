@@ -29,13 +29,14 @@ func NewOpenRouterClient(cfg Config) *openrouter.Client {
 
 func requestSettings(cfg Config) *recovery.RequestSettings {
 	return &recovery.RequestSettings{
-		Reasoning:          cfg.OpenRouterReasoningOptions(),
-		SourceEcho:         cfg.RequireSourceEcho(),
-		TranslationTimeout: cfg.TranslationTimeout,
-		RetryAttempts:      cfg.TranslationRetryAttempts,
-		RetryBaseBackoff:   cfg.TranslationRetryBaseBackoff,
-		RetryMaxBackoff:    cfg.TranslationRetryMaxBackoff,
-		RetryJitter:        cfg.TranslationRetryJitter,
+		GeminiThinkingLevel: cfg.GeminiThinkingLevel,
+		Reasoning:           cfg.OpenRouterReasoningOptions(),
+		SourceEcho:          cfg.RequireSourceEcho(),
+		TranslationTimeout:  cfg.TranslationTimeout,
+		RetryAttempts:       cfg.TranslationRetryAttempts,
+		RetryBaseBackoff:    cfg.TranslationRetryBaseBackoff,
+		RetryMaxBackoff:     cfg.TranslationRetryMaxBackoff,
+		RetryJitter:         cfg.TranslationRetryJitter,
 	}
 }
 
@@ -67,7 +68,7 @@ func OpenTextClient(ctx context.Context, cfg Config) (TextClient, func(), error)
 
 func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language) (*translator.Translator, TextClient, func(), error) {
 	if cfg.Provider == ProviderGemini {
-		client, err := gemini.NewClient(ctx, cfg.APIKey, cfg.Model)
+		client, err := gemini.NewClient(ctx, cfg.APIKey, cfg.Model, cfg.GeminiThinkingLevel)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("failed to create Gemini client: %w", err)
 		}

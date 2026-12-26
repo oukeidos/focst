@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/oukeidos/focst/internal/files"
+	"github.com/oukeidos/focst/internal/metadata"
 )
 
 const (
@@ -32,7 +33,8 @@ type LocalConfig struct {
 type Config struct {
 	Mode   string `json:"mode,omitempty"`
 	Gemini struct {
-		Model string `json:"model,omitempty"`
+		Model         string `json:"model,omitempty"`
+		ThinkingLevel string `json:"thinking_level,omitempty"`
 	} `json:"gemini"`
 	OpenRouter CloudConfig `json:"openrouter"`
 	Local      LocalConfig `json:"local"`
@@ -131,8 +133,15 @@ func (cfg *Config) Set(mode, key, value string, unset bool) error {
 	}
 	switch mode {
 	case "gemini":
-		if key == "model" {
+		switch key {
+		case "model":
 			cfg.Gemini.Model = value
+			return nil
+		case "thinking_level":
+			if err := metadata.ValidateGeminiThinkingLevel("", value); err != nil {
+				return err
+			}
+			cfg.Gemini.ThinkingLevel = value
 			return nil
 		}
 	case "openrouter":

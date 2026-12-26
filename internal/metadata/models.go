@@ -1,5 +1,33 @@
 package metadata
 
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// GeminiThinkingLevels follows https://aistudio.google.com/docs/thinking.
+// For custom IDs and saved preferences without a model, allow the full API enum.
+func GeminiThinkingLevels(model string) []string {
+	switch strings.TrimPrefix(model, "models/") {
+	case "gemini-4-carbon":
+		return []string{"low", "medium", "high"}
+	case "gemini-4-hydrogen", "gemini-4-neon":
+		return []string{"low", "medium", "high", "xhigh"}
+	default:
+		return []string{"minimal", "low", "medium", "high", "xhigh"}
+	}
+}
+
+// An empty level delegates thinking to the selected model.
+func ValidateGeminiThinkingLevel(model, level string) error {
+	levels := GeminiThinkingLevels(model)
+	if level != "" && !slices.Contains(levels, level) {
+		return fmt.Errorf("invalid Gemini thinking level %q (choose %s)", level, strings.Join(levels, ", "))
+	}
+	return nil
+}
+
 type GeminiModel struct {
 	ID                      string
 	Label                   string

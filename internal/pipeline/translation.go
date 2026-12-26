@@ -191,7 +191,13 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 
 	// 4. Translate
 	attrs := []any{"model", cfg.Model, "provider", cfg.Provider, "concurrency", cfg.Concurrency}
-	if cfg.Provider != ProviderGemini {
+	if cfg.Provider == ProviderGemini {
+		level := cfg.GeminiThinkingLevel
+		if level == "" {
+			level = "default"
+		}
+		attrs = append(attrs, "gemini_thinking_level", level)
+	} else {
 		attrs = append(attrs, "max_tokens", cfg.MaxTokens, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout),
 			"sentence_aware_chunks", cfg.SentenceAwareChunks, "chunk_boundary_planner", cfg.ChunkBoundaryPlanner, "min_chunk_size", cfg.MinChunkSize, "max_chunk_size", cfg.MaxChunkSize)
 	}

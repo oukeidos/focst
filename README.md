@@ -200,6 +200,22 @@ The GUI lists `gemini-4-hydrogen` (default), `gemini-4-neon` and
 any Gemini model ID via `--model` or `focst config set model MODEL_ID --mode gemini`.
 It reports token usage without a cost estimate for models outside this list.
 
+### Gemini thinking level
+
+Choose **Models → Thinking Level** in the GUI or use `--thinking-level` in the CLI.
+FoCST omits temperature and uses the model's default thinking level unless you
+select one. The GUI lists the [levels supported by the selected model](https://aistudio.google.com/docs/thinking).
+For example, `gemini-helium` accepts `minimal`, `low`, `medium`, `high` and `xhigh`.
+
+```bash
+focst translate input.srt output.srt --mode gemini --model gemini-helium --thinking-level low
+focst config set thinking-level medium --mode gemini
+focst config unset thinking-level --mode gemini
+```
+
+Use `--thinking-level=` to ignore a saved preference for one run.
+Repair reuses the original session's level unless you override it on the command line.
+
 ### Local server
 
 The default endpoint is `http://127.0.0.1:9931/v1`. Use `--model` to match
@@ -246,6 +262,7 @@ systems differ. Review the results, especially for names.
 - `--chunk-size`, `--context-size`, `--concurrency`: performance and context tuning.
 - `--retry-on-long-line`: Gemini only, retry when lines exceed the CPL-based limit.
 - `--no-prompt-cpl`: Gemini only, disable CPL constraints in the translation prompt.
+- `--thinking-level`: Gemini only, set the model's reasoning depth for translation or repair.
 - `--no-preprocess`, `--no-postprocess`: disable all preprocessing/postprocessing.
 - `--no-lang-preprocess`, `--no-lang-postprocess`: disable only language-specific rules.
 - `--names`: JSON mapping file for character names.

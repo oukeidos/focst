@@ -16,6 +16,25 @@ func TestGeminiModelIDs(t *testing.T) {
 	}
 }
 
+func TestGeminiThinkingLevels(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		want  []string
+	}{
+		{"gemini-4-hydrogen", []string{"low", "medium", "high", "xhigh"}},
+		{"gemini-4-neon", []string{"low", "medium", "high", "xhigh"}},
+		{"gemini-4-carbon", []string{"low", "medium", "high"}},
+		{"gemini-helium", []string{"minimal", "low", "medium", "high", "xhigh"}},
+	} {
+		if got := GeminiThinkingLevels(tc.model); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s levels = %v, want %v", tc.model, got, tc.want)
+		}
+		if err := ValidateGeminiThinkingLevel(tc.model, ""); err != nil {
+			t.Errorf("%s default: %v", tc.model, err)
+		}
+	}
+}
+
 func TestGeminiPricing(t *testing.T) {
 	tests := []struct {
 		model      string

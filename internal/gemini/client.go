@@ -4,21 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/httpclient"
+	"github.com/oukeidos/focst/internal/metadata"
 	"google.golang.org/genai"
 )
 
 // Client handles communication with the Gemini API.
 type Client struct {
-	client *genai.Client
-	model  string
-	config genai.GenerateContentConfig
+	client        *genai.Client
+	model         string
+	thinkingLevel genai.ThinkingLevel
+	config        genai.GenerateContentConfig
 }
 
 // NewClient creates a new Gemini client.
-func NewClient(ctx context.Context, apiKey string, modelName string) (*Client, error) {
+func NewClient(ctx context.Context, apiKey, modelName, thinkingLevel string) (*Client, error) {
+	if err := metadata.ValidateGeminiThinkingLevel(modelName, thinkingLevel); err != nil {
+		return nil, err
+	}
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:     apiKey,
 		Backend:    genai.BackendGeminiAPI,
@@ -33,7 +39,9 @@ func NewClient(ctx context.Context, apiKey string, modelName string) (*Client, e
 	return &Client{
 		client: client,
 		model:  modelName,
-		config: genai.GenerateContentConfig{ResponseMIMEType: "application/json"},
+		// The REST API also accepts XHIGH, which this SDK version doesn't name yet.
+		thinkingLevel: genai.ThinkingLevel(strings.ToUpper(thinkingLevel)),
+		config:        genai.GenerateContentConfig{ResponseMIMEType: "application/json"},
 	}, nil
 }
 
@@ -70,6 +78,9 @@ func (c *Client) Translate(ctx context.Context, request RequestData) (*ResponseD
 
 	// The SDK fills defaults in place; each worker needs its own config/content.
 	config := c.config
+	if c.thinkingLevel != "" {
+		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: c.thinkingLevel}
+	}
 	if config.SystemInstruction != nil {
 		instruction := *config.SystemInstruction
 		config.SystemInstruction = &instruction

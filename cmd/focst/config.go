@@ -32,7 +32,7 @@ func newConfigCmd() *cobra.Command {
 			use, short, n = "unset <key>", "Restore a default", 1
 		}
 		var requested string
-		sub := &cobra.Command{Use: use, Short: short, Long: short + ". Keys: mode, model. OpenRouter: names-model, reasoning-effort. Local: llama-server-bin, model-path, ctx-size, parallel.", Args: cobra.ExactArgs(n), RunE: func(cmd *cobra.Command, args []string) error {
+		sub := &cobra.Command{Use: use, Short: short, Long: short + ". Keys: mode, model. Gemini: thinking-level. OpenRouter: names-model, reasoning-effort. Local: llama-server-bin, model-path, ctx-size, parallel.", Args: cobra.ExactArgs(n), RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, path, err := userconfig.LoadDefault()
 			if err != nil {
 				return err

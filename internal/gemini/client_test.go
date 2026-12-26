@@ -127,6 +127,9 @@ func TestTranslateGenAIWire(t *testing.T) {
 				if body.GenerationConfig == nil || body.GenerationConfig.ResponseMIMEType != "application/json" {
 					t.Fatal("JSON response mode missing")
 				}
+				if body.GenerationConfig.Temperature != nil || body.GenerationConfig.ThinkingConfig != nil {
+					t.Error("expected model defaults for temperature and thinking")
+				}
 				if body.SystemInstruction == nil || body.SystemInstruction.Parts[0].Text != "Translate to Korean" {
 					t.Fatal("system instruction missing")
 				}
@@ -141,7 +144,7 @@ func TestTranslateGenAIWire(t *testing.T) {
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload))}, nil
 			})})
 			defer restore()
-			client, err := NewClient(context.Background(), "test-key", model)
+			client, err := NewClient(context.Background(), "test-key", model, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +176,7 @@ func TestTranslateGenAIHTTPErrors(t *testing.T) {
 				return &http.Response{StatusCode: tc.code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"error":{"code":%d,"message":"SECRET"}}`, tc.code)))}, nil
 			})})
 			defer restore()
-			client, err := NewClient(context.Background(), "test-key", "gemini-3.8-flash")
+			client, err := NewClient(context.Background(), "test-key", "gemini-3.8-flash", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -194,7 +197,7 @@ func TestTranslateGenAIConcurrent(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"[]"}]}}]}`))}, nil
 	})})
 	defer restore()
-	client, err := NewClient(context.Background(), "test-key", "gemini-3.8-flash")
+	client, err := NewClient(context.Background(), "test-key", "gemini-3.8-flash", "low")
 	if err != nil {
 		t.Fatal(err)
 	}

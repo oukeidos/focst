@@ -26,13 +26,14 @@ type Config struct {
 	LlamaServer                   llamaserver.LaunchConfig
 	LlamaManager                  llamaserver.Manager
 	// Provider configuration
-	Provider    string
-	BaseURL     string
-	Model       string
-	MaxTokens   int
-	APIKey      string
-	HTTPReferer string
-	AppTitle    string
+	Provider            string
+	BaseURL             string
+	Model               string
+	MaxTokens           int
+	APIKey              string
+	HTTPReferer         string
+	AppTitle            string
+	GeminiThinkingLevel string
 	// OpenRouterReasoningEnabled controls provider-normalized reasoning for
 	// OpenRouter routes. Nil means do not send an explicit enabled value.
 	OpenRouterReasoningEnabled   *bool

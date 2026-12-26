@@ -19,6 +19,7 @@ import (
 type modeOptions struct {
 	llama                                                                          llamaServerOptions
 	mode, baseURL, modelName                                                       string
+	geminiThinkingLevel                                                            string
 	openRouterAPIKey, openRouterEnvFile, openRouterHTTPReferer, openRouterAppTitle string
 	openRouterReasoningEnabled, openRouterReasoningEffort                          string
 	openRouterReasoningMaxTokens                                                   int
@@ -50,8 +51,12 @@ func addProviderFlags(cmd *cobra.Command, o *modeOptions) {
 		addLlamaServerFlags(cmd, &o.llama)
 	}
 	modelDefault := ""
-	if cmd.Name() == "translate" || cmd.Name() == "focst" {
+	isTranslation := cmd.Name() == "translate" || cmd.Name() == "focst"
+	if isTranslation {
 		modelDefault = metadata.DefaultGeminiModel
+	}
+	if isTranslation || cmd.Name() == "repair" {
+		f.StringVar(&o.geminiThinkingLevel, "thinking-level", "", "Thinking level (model-dependent): "+strings.Join(metadata.GeminiThinkingLevels(""), ", ")+" (empty uses the model default)")
 	}
 	f.StringVar(&o.modelName, "model", modelDefault, "Model ID for this run (default depends on mode)")
 	f.StringVar(&o.openRouterAPIKey, "openrouter-api-key", "", "Deprecated: use keychain or an env file")
@@ -201,7 +206,7 @@ func effectiveMode(cmd *cobra.Command, explicit, saved string) (string, error) {
 // Label flags and enforce the same restrictions before requesting credentials.
 func flagModes(name string) string {
 	switch name {
-	case "retry-on-long-line", "no-prompt-cpl":
+	case "retry-on-long-line", "no-prompt-cpl", "thinking-level":
 		return "gemini"
 	case "llama-base-url", "llama-server-mode", "llama-server-bin", "model-path", "llama-host", "llama-port", "ctx-size", "parallel", "threads", "cache-ram", "llama-arg", "keep-llama-server", "llama-load-timeout", "llama-log-file":
 		return "local"
@@ -262,6 +267,19 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 		cfg.Model = firstNonempty(saved.Gemini.Model, metadata.DefaultGeminiModel)
 		if flagChanged(cmd, "model") {
 			cfg.Model = o.modelName
+		}
+		if flagChanged(cmd, "thinking-level") {
+			cfg.GeminiThinkingLevel = o.geminiThinkingLevel
+		} else if recorded == "" {
+			cfg.GeminiThinkingLevel = saved.Gemini.ThinkingLevel
+		}
+		model := cfg.Model
+		if recorded != "" && !flagChanged(cmd, "model") {
+			// Repair restores the model from its log before opening the client.
+			model = ""
+		}
+		if err := metadata.ValidateGeminiThinkingLevel(model, cfg.GeminiThinkingLevel); err != nil {
+			return cfg, err
 		}
 	case pipeline.ProviderLocal:
 		cfg.Model = firstNonempty(saved.Local.Model, localllm.DefaultModel)

@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Added Gemini thinking level selection to the CLI and GUI and preserved the selected level when resuming a translation.
+
 ## [0.2.0] - 2026-12-17
 
 - Added OpenRouter and llama.cpp translation to the FoCST CLI. Gemini remains the default and the only GUI translation mode.

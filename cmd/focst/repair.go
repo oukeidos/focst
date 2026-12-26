@@ -81,7 +81,7 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 		stats = printTextStats
 	}
 	overrides := map[string]bool{}
-	for _, flag := range []string{"model", "translation-timeout", "openrouter-reasoning-enabled", "reasoning-effort", "openrouter-reasoning-max-tokens"} {
+	for _, flag := range []string{"model", "thinking-level", "translation-timeout", "openrouter-reasoning-enabled", "reasoning-effort", "openrouter-reasoning-max-tokens"} {
 		overrides[flag] = flagChanged(cmd, flag)
 	}
 
