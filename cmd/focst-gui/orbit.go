@@ -12,11 +12,25 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-type orbitTheme struct{ fyne.Theme }
+type orbitTheme struct {
+	fyne.Theme
+	mode string
+}
 
 func (t orbitTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Color {
+	switch t.mode {
+	case lightTheme:
+		v = theme.VariantLight
+	case darkTheme:
+		v = theme.VariantDark
+	}
 	dark := v == theme.VariantDark
 	switch n {
+	case theme.ColorNameForegroundOnPrimary:
+		if dark {
+			return color.NRGBA{26, 28, 29, 255}
+		}
+		return color.White
 	case theme.ColorNamePrimary:
 		if dark {
 			return color.NRGBA{255, 140, 81, 255}

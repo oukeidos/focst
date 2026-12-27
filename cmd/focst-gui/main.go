@@ -27,6 +27,8 @@ import (
 	"github.com/oukeidos/focst/internal/logger"
 )
 
+var mainWindowSize = fyne.NewSize(346, 380)
+
 type AppState int
 
 const (
@@ -39,6 +41,7 @@ const (
 )
 
 type focstApp struct {
+	appearance                      appearance
 	window                          fyne.Window
 	state                           AppState
 	home                            *homeView
@@ -79,6 +82,10 @@ func (e *fixedWidthEntry) MinSize() fyne.Size {
 
 func newFocstApp(w fyne.Window) *focstApp {
 	a := &focstApp{window: w, keys: map[string]string{}, servers: llamaserver.NewSession(nil)}
+	a.appearance = loadAppearance(fyne.CurrentApp().Preferences())
+	if err := a.appearance.apply(); err != nil {
+		logger.Warn("Failed to apply appearance", "error", err)
+	}
 	a.loadConfig()
 	a.setupUI()
 
@@ -585,7 +592,7 @@ func (a *focstApp) showSettingsWindow() {
 		container.NewCenter(container.NewPadded(container.NewHBox(layout.NewSpacer(), resetBtn, layout.NewSpacer()))),
 	))
 
-	// --- 6. About Tab ---
+	// --- About Tab ---
 	aboutTab := buildAboutTab(w)
 
 	tabs := container.NewAppTabs(
@@ -594,6 +601,7 @@ func (a *focstApp) showSettingsWindow() {
 		container.NewTabItemWithIcon("Languages", theme.SearchReplaceIcon(), langsTab),
 		container.NewTabItemWithIcon("Names", theme.DocumentIcon(), namesTab),
 		container.NewTabItemWithIcon("Advanced", theme.SettingsIcon(), container.NewVScroll(advancedTab)),
+		container.NewTabItemWithIcon("Appearance", theme.ColorPaletteIcon(), a.appearanceTab(w)),
 		container.NewTabItemWithIcon("About", theme.InfoIcon(), aboutTab),
 	)
 	tabs.SetTabLocation(container.TabLocationLeading)
@@ -728,13 +736,12 @@ func main() {
 	}()
 
 	myApp := app.NewWithID("com.focst.app")
-	myApp.Settings().SetTheme(orbitTheme{Theme: theme.DefaultTheme()})
 	myApp.SetIcon(appIcon())
 
 	w := myApp.NewWindow("focst")
 	w.SetIcon(appIcon())
 	w.SetMaster()
-	w.Resize(fyne.NewSize(346, 380))
+	w.Resize(mainWindowSize)
 	w.SetFixedSize(true)
 	w.CenterOnScreen()
 

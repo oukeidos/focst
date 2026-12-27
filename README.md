@@ -137,6 +137,15 @@ Costs and rate limits are your responsibility; check your provider dashboard.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
 - The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
 
+### Appearance
+
+Open **Settings → Appearance** to choose **System**, **Light** or **Dark**.
+**System** follows the appearance reported to Fyne by your desktop.
+**UI scale** defaults to **Auto**. Choose 70% to 150% in 10% steps to
+scale text, controls and windows together relative to your display scale.
+Auto restores the scaling settings FoCST inherited at launch. Changes take
+effect immediately and are saved for future launches of FoCST.
+
 ### Stop and resume
 
 Use **Stop & save** during translation. Once saved, choose **Resume** or drop the recovery JSON to review the original provider, model and remaining chunks. Closing the main window also requests cancellation and waits for cleanup. Canceling before translation starts, a crash or a power loss may leave no recovery file.

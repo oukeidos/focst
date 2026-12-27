@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Added System, Light and Dark themes and adjustable UI scaling in GUI settings. Changes apply immediately and persist across launches.
+
 - Added shared translation presets, custom model IDs and local llama.cpp profiles, redesigned the GUI with a single progress ring, and enabled CLI and GUI jobs to resume each other’s v8 sessions.
 
 - Made OpenRouter the CLI default, added direct OpenAI translation, unified cloud prompts with Gemini, and preserved multiline input and output with exact source checks for local translation. Cloud line length guidance is opt-in (`--prompt-cpl`). Resume pre-v8 jobs with their original version.
