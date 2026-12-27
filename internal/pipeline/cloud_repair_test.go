@@ -48,6 +48,10 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 	log.FailedChunks = []int{0, 1}
 	log.NoPostprocess = true
 	log.RequestSettings = &recovery.RequestSettings{Reasoning: &openrouter.ReasoningOptions{Effort: "medium"}, RetryAttempts: 1}
+	log.OutputHash, err = recovery.HashFileHex(output)
+	if err != nil {
+		t.Fatal(err)
+	}
 	logPath := writeSessionLog(t, dir, log)
 	var failSecond atomic.Bool
 	failSecond.Store(true)
@@ -157,5 +161,14 @@ func TestGeminiRepairThinkingLevel(t *testing.T) {
 		if err != nil || got.GeminiThinkingLevel != level {
 			t.Fatalf("override %q: level = %q, err = %v", level, got.GeminiThinkingLevel, err)
 		}
+	}
+}
+
+func TestRepairReasoningOverrideReplacesSavedMode(t *testing.T) {
+	cfg := Config{Provider: ProviderOpenRouter, RepairOverrides: map[string]bool{"openrouter-reasoning-max-tokens": true}, OpenRouterReasoningMaxTokens: 1024}
+	log := recovery.SessionLog{RequestSettings: &recovery.RequestSettings{Reasoning: &openrouter.ReasoningOptions{Effort: "high"}}}
+	got, err := restoreRequestSettings(cfg, log)
+	if err != nil || got.ReasoningEffort != "" || got.OpenRouterReasoningMaxTokens != 1024 {
+		t.Fatal(got, err)
 	}
 }

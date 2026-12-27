@@ -2,46 +2,34 @@ package main
 
 import (
 	"fmt"
-	"time"
+	"io"
+	"os"
 
 	"github.com/oukeidos/focst/internal/translation"
 )
 
-func printTextStats(usage *translation.UsageMetadata, duration time.Duration, model string) {
-	fmt.Println("\n--- Execution Stats ---")
-	fmt.Printf("Time: %s\n", duration)
-	fmt.Printf("Model: %s\n", model)
-	if usage != nil && usage.TotalTokenCount > 0 {
-		fmt.Printf("Tokens: In=%d, Out=%d, Total=%d\n",
-			usage.PromptTokenCount, usage.CandidatesTokenCount, usage.TotalTokenCount)
-		if usage.ReasoningTokenCount > 0 ||
-			usage.CachedTokenCount > 0 ||
-			usage.CacheWriteTokenCount > 0 ||
-			usage.PromptAudioTokenCount > 0 ||
-			usage.CompletionAudioTokenCount > 0 {
-			fmt.Printf("Token Details: Reasoning=%d, Cached=%d, CacheWrite=%d, PromptAudio=%d, CompletionAudio=%d\n",
-				usage.ReasoningTokenCount,
-				usage.CachedTokenCount,
-				usage.CacheWriteTokenCount,
-				usage.PromptAudioTokenCount,
-				usage.CompletionAudioTokenCount)
+func printStats(provider string, u translation.UsageMetadata, t translation.Timing, model string) {
+	printStatsTo(os.Stdout, provider, u, t, model)
+}
+
+func printStatsTo(w io.Writer, provider string, u translation.UsageMetadata, t translation.Timing, model string) {
+	stats := translation.Summarize(provider, model, u, t)
+	fmt.Fprintf(w, "\n--- Execution Stats ---\nTime: %s\nModel: %s\nProvider: %s\n", t.Elapsed, model, provider)
+	if t.ServerPreparation > 0 {
+		fmt.Fprintf(w, "Server preparation: %s\n", t.ServerPreparation)
+	}
+	if u.TotalTokenCount > 0 {
+		fmt.Fprintf(w, "Tokens: In=%d, Out=%d, Total=%d, Web=%d\n", u.PromptTokenCount, u.CandidatesTokenCount, u.TotalTokenCount, u.WebSearchCount)
+		fmt.Fprintf(w, "Token Details: Reasoning=%d, Cached=%d, CacheWrite=%d, PromptAudio=%d, CompletionAudio=%d\n", u.ReasoningTokenCount, u.CachedTokenCount, u.CacheWriteTokenCount, u.PromptAudioTokenCount, u.CompletionAudioTokenCount)
+		if t.Elapsed > 0 {
+			fmt.Fprintf(w, "Output Throughput: %.2f tok/s (out/run time)\nTotal Throughput: %.2f tok/s (in+out/run time)\n", stats.OutputRate, stats.TotalRate)
 		}
-		if usage.CostUnavailable {
-			if usage.CostReported {
-				fmt.Printf("Cost: reported subtotal $%.8f (some requests did not report cost)\n", usage.Cost)
-			} else {
-				fmt.Println("Cost: not reported by OpenRouter")
-			}
-		} else if usage.CostReported || usage.Cost != 0 || usage.UpstreamInferenceCost != 0 {
-			fmt.Printf("Cost: Total=%.8f, UpstreamInference=%.8f\n",
-				usage.Cost,
-				usage.UpstreamInferenceCost)
-		}
-		if seconds := duration.Seconds(); seconds > 0 {
-			if usage.CandidatesTokenCount > 0 {
-				fmt.Printf("Output Throughput: %.2f tok/s (out/run time)\n", float64(usage.CandidatesTokenCount)/seconds)
-			}
-			fmt.Printf("Total Throughput: %.2f tok/s (in+out/run time)\n", float64(usage.TotalTokenCount)/seconds)
-		}
+	}
+	fmt.Fprintln(w, stats.Cost())
+	if u.CostReported && u.CostUnavailable {
+		fmt.Fprintln(w, "Some requests did not report a cost.")
+	}
+	if u.UpstreamInferenceCost != 0 {
+		fmt.Fprintf(w, "Upstream inference: $%.8f\n", u.UpstreamInferenceCost)
 	}
 }

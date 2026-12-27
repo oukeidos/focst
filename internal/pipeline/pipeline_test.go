@@ -95,3 +95,23 @@ func TestConfigNormalize_ConcurrencyClamp(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectManagedLimits(t *testing.T) {
+	c := Config{Provider: ProviderLocal, ChunkSize: 10, Concurrency: 1}
+	c.LlamaServer.Mode = "start"
+	c.LlamaServer.CtxSize = 4096
+	c.LlamaServer.Parallel = 1
+	c, _ = c.Normalize()
+	if err := c.Validate(); err == nil {
+		t.Fatal("accepted output larger than context")
+	}
+	c.MaxTokens = 2048
+	c.Concurrency = 2
+	if err := c.Validate(); err == nil {
+		t.Fatal("accepted too few slots")
+	}
+	c.Concurrency = 1
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

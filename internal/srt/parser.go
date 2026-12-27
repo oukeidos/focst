@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -112,6 +113,15 @@ func formatDuration(d time.Duration) string {
 
 // Save writes segments to a file, determining the format by file extension.
 func Save(path string, segments []Segment) error {
+	return save(path, segments, files.AtomicWrite)
+}
+
+// SaveNew refuses to replace a file created while a job was running.
+func SaveNew(path string, segments []Segment) error {
+	return save(path, segments, files.CreateNew)
+}
+
+func save(path string, segments []Segment, write func(string, []byte, os.FileMode) error) error {
 	subs, err := toAstisub(segments)
 	if err != nil {
 		return err
@@ -147,7 +157,7 @@ func Save(path string, segments []Segment) error {
 		return fmt.Errorf("failed to write to buffer: %w", writeErr)
 	}
 
-	return files.AtomicWrite(path, buf.Bytes(), 0600)
+	return write(path, buf.Bytes(), 0600)
 }
 
 // fixASSStylesSection replaces the library-generated Styles section with standard ASS format.

@@ -40,6 +40,11 @@ func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, res
 		copy(results, currentOutput)
 	}
 
+	if !forceRepair && len(log.FailedChunks) < log.TotalChunks && log.OutputHash != "" {
+		if sum, err := HashFileHex(resolvedOutputPath); err != nil || sum != log.OutputHash {
+			return nil, nil, fmt.Errorf("partial output changed while loading")
+		}
+	}
 	// 3. Translate only failed chunks
 	targetChunks := log.FailedChunks
 	if forceRepair || outputReason != "" {

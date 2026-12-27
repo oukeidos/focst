@@ -63,14 +63,27 @@ func (p Profile) Validate() error {
 	if l.MTP && strings.TrimSpace(l.MTPPath) == "" {
 		return fmt.Errorf("select the MTP draft GGUF or turn off MTP")
 	}
-	if p.Concurrency > l.Parallel {
-		return fmt.Errorf("increase the number of server slots or reduce concurrency")
-	}
-	if p.MaxTokens >= l.CtxSize/l.Parallel {
-		return fmt.Errorf("the output limit must leave space for the prompt in each context slot")
+	if err := l.ValidateCapacity(p.Concurrency, p.MaxTokens); err != nil {
+		return err
 	}
 	_, err := BuildArgs(l)
 	return err
+}
+
+func (l LaunchConfig) ValidateCapacity(concurrency, maxTokens int) error {
+	if l.Mode != ModeStart {
+		return nil
+	}
+	if l.Parallel <= 0 || l.CtxSize <= 0 {
+		return fmt.Errorf("context and slot count must be positive")
+	}
+	if concurrency > l.Parallel {
+		return fmt.Errorf("increase the number of server slots or reduce concurrency")
+	}
+	if maxTokens >= l.CtxSize/l.Parallel {
+		return fmt.Errorf("the output limit must leave space for the prompt in each context slot")
+	}
+	return nil
 }
 
 type Profiles map[string]Profile

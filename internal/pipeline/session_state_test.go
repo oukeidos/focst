@@ -63,6 +63,10 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := Config{InputPath: input, OutputPath: filepath.Join(dir, "out.srt"), Provider: ProviderOpenRouter, APIKey: "secret-key", BaseURL: srv.URL, Model: "vendor/original", SourceLang: "ja", TargetLang: "ko", NamesMapping: map[string]string{"name": "original-name"}, ChunkSize: 1, MinChunkSize: 1, MaxChunkSize: 1, SentenceAwareChunks: true, Concurrency: 1, TranslationRetryAttempts: 1}
+	cfg.RepairResidue = true
+	cfg.ResidueScripts = "hiragana,katakana"
+	cfg.SaveResidueCandidatesPath = filepath.Join(dir, "residue.json")
+	cfg.ResidueReportPath = filepath.Join(dir, "report.md")
 	result, err := RunTranslation(context.Background(), cfg)
 	if err == nil || result.RecoveryLogPath == "" {
 		t.Fatalf("missing recovery on auth failure: %+v %v", result, err)
@@ -79,6 +83,16 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 	if strings.Contains(string(raw), "secret-key") || strings.Contains(string(raw), "original-name") {
 		t.Fatal("credentials or dictionary text in log")
 	}
+	// A new job completed while the first job was stopped.
+	if saved.OutputHash != recovery.NoOutput || saved.ResidueScripts != cfg.ResidueScripts {
+		t.Fatal(saved)
+	}
+	if err = os.WriteFile(cfg.OutputPath, []byte("another job"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	originalPath := cfg.OutputPath
+	cfg.RepairResidue = false
+	cfg.ResidueScripts, cfg.SaveResidueCandidatesPath, cfg.ResidueReportPath = "", "", ""
 	cfg.Model = "other/model"
 	cfg.NamesMapping = nil
 	if _, err = RunRepair(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "dictionary") || calls.Load() != 1 {
@@ -92,7 +106,12 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 				cancel()
 			}
 		}
-		_, err = RunRepair(ctx, cfg)
+		partial, repairErr := RunRepair(ctx, cfg)
+		err = repairErr
+		if partial.Status != TranslationStatusPartialSuccess || partial.FailedChunks != 2-i || partial.OutputPath == originalPath {
+			t.Fatal(partial, err)
+		}
+		cfg.OutputPath = partial.OutputPath
 		cancel()
 		if err == nil {
 			t.Fatal("unexpected success")
@@ -108,6 +127,14 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 	cfg.OnProgress = nil
 	if _, err = RunRepair(context.Background(), cfg); err != nil {
 		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(originalPath); err != nil || string(b) != "another job" {
+		t.Fatal("clobbered newer job", err)
+	}
+	for _, name := range []string{"residue.json", "report.md"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	data, err := os.ReadFile(cfg.OutputPath)
 	if err != nil || calls.Load() != 4 || strings.Count(string(data), "번역 완료") != 3 {

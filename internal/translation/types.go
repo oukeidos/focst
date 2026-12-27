@@ -33,6 +33,7 @@ type ResponseData struct {
 
 // UsageMetadata holds token usage information.
 type UsageMetadata struct {
+	EstimatedUSD              float64
 	CostReported              bool
 	CostUnavailable           bool
 	PromptTokenCount          int
@@ -51,6 +52,7 @@ type UsageMetadata struct {
 // AddUsage returns the sum of two usage records.
 func AddUsage(a, b UsageMetadata) UsageMetadata {
 	return UsageMetadata{
+		EstimatedUSD: a.EstimatedUSD + b.EstimatedUSD,
 		CostReported: a.CostReported || b.CostReported, CostUnavailable: a.CostUnavailable || b.CostUnavailable,
 		PromptTokenCount:          a.PromptTokenCount + b.PromptTokenCount,
 		CandidatesTokenCount:      a.CandidatesTokenCount + b.CandidatesTokenCount,

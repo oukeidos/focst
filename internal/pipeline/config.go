@@ -15,8 +15,9 @@ import (
 
 // Config holds all configuration required for running a translation or repair session.
 type Config struct {
-	RepairOverrides map[string]bool
-	RecoveryHash    [32]byte
+	serverPreparation *time.Duration
+	RepairOverrides   map[string]bool
+	RecoveryHash      [32]byte
 
 	// IO Paths
 	InputPath  string
@@ -61,6 +62,7 @@ type Config struct {
 	NoPreprocess      bool
 	NoPostprocess     bool
 	Overwrite         bool // If true, overwrite output file without asking (CLI mostly)
+	ReuseOutputHash   string
 	ForceRepair       bool // If true, ignore unusable existing output during repair
 	NoLangPreprocess  bool
 	NoLangPostprocess bool
@@ -235,6 +237,9 @@ func (c Config) Normalize() (Config, []string) {
 
 // validateModel applies to new requests and to the final restored repair settings.
 func (c Config) validateModel() error {
+	if err := c.ValidateReasoning(); err != nil {
+		return err
+	}
 	provider := NormalizeProviderName(c.Provider)
 	if c.Model == "" {
 		return fmt.Errorf("model name is required")
@@ -285,6 +290,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("selected feature requires openrouter or local")
 		}
 	case ProviderLocal:
+		if err := c.LlamaServer.ValidateCapacity(c.Concurrency, c.MaxTokens); err != nil {
+			return err
+		}
 		if c.PromptCPL {
 			return fmt.Errorf("prompt-cpl requires cloud mode")
 		}
@@ -324,9 +332,7 @@ func (c Config) Validate() error {
 	if c.TranslationRetryJitter < 0 {
 		return fmt.Errorf("translationRetryJitter must be 0 or greater, got %s", c.TranslationRetryJitter)
 	}
-	if c.OpenRouterReasoningMaxTokens < 0 {
-		return fmt.Errorf("openRouterReasoningMaxTokens must be 0 or greater, got %d", c.OpenRouterReasoningMaxTokens)
-	}
+
 	if c.AutoGlossary && c.GlossaryPath != "" {
 		return fmt.Errorf("--auto-glossary and --glossary-file cannot be used together")
 	}
@@ -369,6 +375,25 @@ func (c Config) Validate() error {
 	case ChunkBoundaryPlannerOff, ChunkBoundaryPlannerDeterministic:
 	default:
 		return fmt.Errorf("invalid chunk boundary planner: %s", c.ChunkBoundaryPlanner)
+	}
+	return nil
+}
+
+func (c Config) ValidateReasoning() error {
+	if c.Provider != ProviderOpenRouter {
+		return nil
+	}
+	effort, budget := c.ReasoningEffort, c.OpenRouterReasoningMaxTokens
+	if budget < 0 {
+		return fmt.Errorf("reasoning token budget cannot be negative")
+	}
+	if budget > 0 && effort != "" {
+		return fmt.Errorf("choose either --reasoning-effort or --openrouter-reasoning-max-tokens")
+	}
+	if enabled := c.OpenRouterReasoningEnabled; enabled != nil {
+		if !*enabled && (budget > 0 || effort != "" && effort != "none") || *enabled && effort == "none" {
+			return fmt.Errorf("--openrouter-reasoning-enabled conflicts with the selected effort or budget")
+		}
 	}
 	return nil
 }

@@ -13,7 +13,7 @@ import (
 
 func writeSessionLog(t *testing.T, dir string, log *recovery.SessionLog) string {
 	t.Helper()
-	path := filepath.Join(dir, "session_log.json")
+	path := recovery.GenerateRecoveryPath(filepath.Join(dir, "session.srt"))
 	if err := recovery.SaveSessionLog(path, log); err != nil {
 		t.Fatalf("SaveSessionLog failed: %v", err)
 	}

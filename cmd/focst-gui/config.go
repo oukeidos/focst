@@ -39,7 +39,7 @@ type AppConfig struct {
 const (
 	maxChunkSizeGUI     = 200
 	maxContextSizeGUI   = 20
-	maxExtractionTokens = 128000
+	maxExtractionTokens = names.MaxOutputTokens
 )
 
 func (a *focstApp) loadConfig() {
@@ -132,6 +132,7 @@ type cloudChoice struct {
 	Provider, Model, Level string
 	Concurrency, MaxTokens int
 	PromptCPL              bool
+	PresetLevel            bool
 }
 
 type selection struct {
@@ -141,12 +142,26 @@ type selection struct {
 }
 
 func presetChoice(p pipeline.CloudPreset) cloudChoice {
-	return cloudChoice{Provider: p.Provider, Model: p.Model, Level: p.Effort, Concurrency: 7, MaxTokens: pipeline.DefaultCloudMaxTokens}
+	return cloudChoice{Provider: p.Provider, Model: p.Model, Level: p.Effort, PresetLevel: true, Concurrency: 7, MaxTokens: pipeline.DefaultCloudMaxTokens}
 }
 
 func loadSelection(p fyne.Preferences) selection {
 	var s selection
 	if raw := p.String("TranslationSelection"); raw != "" && json.Unmarshal([]byte(raw), &s) == nil && s.Cloud.Model != "" {
+		// Older preferences did not record whether the level came from a preset.
+		if !strings.Contains(raw, `"PresetLevel"`) {
+			for _, choice := range []*cloudChoice{&s.Cloud, &s.Custom} {
+				for _, pr := range pipeline.CloudPresets() {
+					if resolved, err := pipeline.ResolvePreset(pr.ID, choice.Provider); err == nil {
+						legacy := presetChoice(resolved)
+						legacy.PresetLevel = false
+						if legacy == *choice {
+							choice.PresetLevel = true
+						}
+					}
+				}
+			}
+		}
 		return s
 	}
 	s = selection{Cloud: presetChoice(pipeline.CloudPresets()[0])}
@@ -157,7 +172,7 @@ func loadSelection(p fyne.Preferences) selection {
 		if metadata.ValidateGeminiThinkingLevel(old, level) != nil {
 			level = ""
 		}
-		s.Cloud = cloudChoice{pipeline.ProviderGemini, old, level, n, pipeline.DefaultCloudMaxTokens, p.Bool("PromptCPL")}
+		s.Cloud = cloudChoice{Provider: pipeline.ProviderGemini, Model: old, Level: level, Concurrency: n, MaxTokens: pipeline.DefaultCloudMaxTokens, PromptCPL: p.Bool("PromptCPL")}
 		s.Custom = s.Cloud
 	}
 	return s

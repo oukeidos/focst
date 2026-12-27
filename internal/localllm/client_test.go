@@ -258,3 +258,20 @@ func TestClient_CompleteJSONWithOptionsUsesSchemaAndSampler(t *testing.T) {
 		t.Fatalf("sampler mismatch: temp=%v max=%d", got.Temperature, got.MaxTokens)
 	}
 }
+
+func TestLocalIncompleteResponseKeepsUsage(t *testing.T) {
+	for _, tc := range []struct{ reason, body string }{
+		{"length", `{"translations":[{"id":1,"source_text":"test","text":"번역"}]}`},
+		{"stop", `{"translations":[`},
+		{"stop", `{"translations":[]}`},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": tc.reason, "message": map[string]string{"content": tc.body}}}, "usage": map[string]int{"total_tokens": 55}})
+		}))
+		data, err := NewClient(server.URL, "sample").Translate(t.Context(), translation.RequestData{})
+		server.Close()
+		if err == nil || data == nil || data.Usage.TotalTokenCount != 55 {
+			t.Fatal(data, err)
+		}
+	}
+}

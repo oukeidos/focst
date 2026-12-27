@@ -2,11 +2,9 @@ package names
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"strings"
 
+	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/openrouter"
 )
@@ -101,22 +99,13 @@ IMPORTANT: Return ONLY the name itself. Do NOT include any URLs, source links, b
 	}
 
 	e.Evidence = SearchEvidence{}
+	ctx, cancel := context.WithTimeout(ctx, httpclient.DefaultTimeout)
+	defer cancel()
 	resp, err := e.client.Generate(ctx, req)
 	if err != nil {
 		return nil, openrouter.Usage{}, err
 	}
 
-	if resp.Status == "incomplete" {
-		reason := "unknown"
-		if resp.IncompleteDetails != nil {
-			reason = resp.IncompleteDetails.Reason
-		}
-		return nil, resp.Usage, fmt.Errorf("API response is incomplete (reason: %s). Try increasing --max-tokens.", reason)
-	}
-
-	if resp.Status != "completed" {
-		return nil, resp.Usage, fmt.Errorf("names response did not complete: %s", resp.Status)
-	}
 	e.Evidence.ResponseID = resp.ID
 	searched := false
 	for _, item := range resp.Output {
@@ -125,13 +114,6 @@ IMPORTANT: Return ONLY the name itself. Do NOT include any URLs, source links, b
 			e.Evidence.Calls = append(e.Evidence.Calls, item)
 		}
 	}
-	if !searched {
-		return nil, resp.Usage, fmt.Errorf("names requires completed web search evidence; refusing an unsearched answer")
-	}
-	if len(resp.Output) == 0 {
-		return nil, resp.Usage, fmt.Errorf("no output from API")
-	}
-
 	// Find assistant's message text
 	var content string
 	for _, item := range resp.Output {
@@ -150,45 +132,6 @@ IMPORTANT: Return ONLY the name itself. Do NOT include any URLs, source links, b
 		}
 	}
 
-	if content == "" {
-		return nil, resp.Usage, fmt.Errorf("no assistant text message found in output")
-	}
-
-	var raw struct {
-		Characters []map[string]string `json:"characters"`
-	}
-	decoder := json.NewDecoder(strings.NewReader(content))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&raw); err != nil {
-		return nil, resp.Usage, fmt.Errorf("failed to parse character mapping: %w", err)
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, resp.Usage, fmt.Errorf("extra data in character mapping response")
-	}
-	if len(raw.Characters) == 0 {
-		return nil, resp.Usage, fmt.Errorf("empty character list")
-	}
-	result := ExtractionResult{
-		Characters: make([]CharacterMapping, 0, len(raw.Characters)),
-	}
-
-	for _, entry := range raw.Characters {
-		srcVal, ok := entry[sourceKey]
-		if !ok {
-			return nil, resp.Usage, fmt.Errorf("missing source field %q in response", sourceKey)
-		}
-		tgtVal, ok := entry[targetKey]
-		if !ok {
-			return nil, resp.Usage, fmt.Errorf("missing target field %q in response", targetKey)
-		}
-		if len(entry) != 2 || cleanName(srcVal) == "" || cleanName(tgtVal) == "" {
-			return nil, resp.Usage, fmt.Errorf("invalid character mapping fields")
-		}
-		result.Characters = append(result.Characters, CharacterMapping{
-			Source: cleanName(srcVal),
-			Target: cleanName(tgtVal),
-		})
-	}
-
-	return result.Characters, resp.Usage, nil
+	mappings, err := decodeNames(resp.Status, searched, content, sourceKey, targetKey)
+	return mappings, resp.Usage, err
 }

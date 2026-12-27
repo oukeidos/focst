@@ -187,7 +187,7 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	if reason := completion.Choices[0].FinishReason; reason != "" && reason != "stop" {
 		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("incomplete OpenRouter response (%s)", reason))
 	}
-	return translation.DecodeCloud(completion.Choices[0].Message.Content, usage)
+	return translation.DecodeResponse(completion.Choices[0].Message.Content, usage)
 }
 
 // CompleteText sends a plain text chat-completion request without JSON schema

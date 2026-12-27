@@ -178,7 +178,7 @@ func TestPrintUsageStats_KnownModelPrintsEstimatedCost(t *testing.T) {
 		TotalTokenCount:      2_000_000,
 	}
 
-	printUsageStatsTo(&output, usage, time.Second, "gemini-4-carbon")
+	printStatsTo(&output, "gemini", *usage, translation.Timing{Elapsed: time.Second}, "gemini-4-carbon")
 
 	if !strings.Contains(output.String(), "Estimated Cost: $24.00000") {
 		t.Fatalf("expected known-model cost estimate, got: %s", output.String())
@@ -193,7 +193,7 @@ func TestPrintUsageStats_UnknownModelOmitsEstimatedCost(t *testing.T) {
 		TotalTokenCount:      150,
 	}
 
-	printUsageStatsTo(&output, usage, time.Second, "unknown-model")
+	printStatsTo(&output, "gemini", *usage, translation.Timing{Elapsed: time.Second}, "unknown-model")
 
 	if !strings.Contains(output.String(), "Tokens:") {
 		t.Fatalf("expected token usage for unknown model, got: %s", output.String())

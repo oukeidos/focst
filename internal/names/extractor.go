@@ -2,11 +2,11 @@ package names
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 
+	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/openai"
 )
@@ -22,11 +22,6 @@ func NewExtractor(client *openai.Client) *Extractor {
 type CharacterMapping struct {
 	Source string
 	Target string
-}
-
-type ExtractionResult struct {
-	Characters []CharacterMapping `json:"characters"`
-	Usage      openai.Usage       `json:"-"`
 }
 
 func (e *Extractor) Extract(ctx context.Context, workType, title, year string, maxTokens int, sourceCode, targetCode string) ([]CharacterMapping, openai.Usage, error) {
@@ -100,21 +95,19 @@ IMPORTANT: Return ONLY the name itself. Do NOT include any URLs, source links, b
 		MaxOutputTokens: maxTokens,
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, httpclient.DefaultTimeout)
+	defer cancel()
 	resp, err := e.client.Generate(ctx, req)
 	if err != nil {
 		return nil, openai.Usage{}, err
 	}
 
-	if resp.Status == "incomplete" {
-		reason := "unknown"
-		if resp.IncompleteDetails != nil {
-			reason = resp.IncompleteDetails.Reason
+	searched := false
+	for _, item := range resp.Output {
+		if item.Type == "web_search_call" && item.Status == "completed" {
+			searched = true
+			break
 		}
-		return nil, resp.Usage, fmt.Errorf("API response is incomplete (reason: %s). Try increasing MaxOutputTokens or reducing reasoning effort.", reason)
-	}
-
-	if len(resp.Output) == 0 {
-		return nil, openai.Usage{}, fmt.Errorf("no output from API")
 	}
 
 	// Find assistant's message text
@@ -134,37 +127,8 @@ IMPORTANT: Return ONLY the name itself. Do NOT include any URLs, source links, b
 		}
 	}
 
-	if content == "" {
-		return nil, openai.Usage{}, fmt.Errorf("no assistant text message found in output")
-	}
-
-	var raw struct {
-		Characters []map[string]string `json:"characters"`
-	}
-	if err := json.Unmarshal([]byte(content), &raw); err != nil {
-		return nil, openai.Usage{}, fmt.Errorf("failed to parse character mapping: %w", err)
-	}
-	result := ExtractionResult{
-		Characters: make([]CharacterMapping, 0, len(raw.Characters)),
-		Usage:      resp.Usage,
-	}
-
-	for _, entry := range raw.Characters {
-		srcVal, ok := entry[sourceKey]
-		if !ok {
-			return nil, openai.Usage{}, fmt.Errorf("missing source field %q in response", sourceKey)
-		}
-		tgtVal, ok := entry[targetKey]
-		if !ok {
-			return nil, openai.Usage{}, fmt.Errorf("missing target field %q in response", targetKey)
-		}
-		result.Characters = append(result.Characters, CharacterMapping{
-			Source: cleanName(srcVal),
-			Target: cleanName(tgtVal),
-		})
-	}
-
-	return result.Characters, result.Usage, nil
+	mappings, err := decodeNames(resp.Status, searched, content, sourceKey, targetKey)
+	return mappings, resp.Usage, err
 }
 
 // cleanName removes common noise patterns (URLs, brackets) from names.

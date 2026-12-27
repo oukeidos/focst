@@ -95,6 +95,7 @@ func (a *focstApp) extractionEditor(p *settingsPanel, review func(map[string]str
 	}
 	status := caption("")
 	group := p.auto(func() error { _, err := save(); return err }, model, limit)
+	group.scope = "names"
 	provider.OnChanged = func(name string) {
 		if name == "OpenAI" && strings.TrimSpace(model.Text) != "" {
 			routerModel = model.Text

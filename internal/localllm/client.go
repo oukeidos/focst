@@ -133,27 +133,17 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, apperrors.Validation(fmt.Errorf("failed to decode local LLM response: %w", err))
 	}
+	usage := translation.UsageMetadata{PromptTokenCount: completion.Usage.PromptTokens, CandidatesTokenCount: completion.Usage.CompletionTokens, TotalTokenCount: completion.Usage.TotalTokens}
 	if len(completion.Choices) == 0 {
-		return nil, apperrors.Validation(fmt.Errorf("local LLM response had no choices"))
+		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("local LLM response had no choices"))
 	}
+	choice := completion.Choices[0]
+	if reason := choice.FinishReason; reason != "" && reason != "stop" {
+		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("incomplete local LLM response (%s)", reason))
+	}
+	// Local cue IDs and source echoes are still verified by the translator.
+	return translation.DecodeResponse(choice.Message.Content, usage)
 
-	var responseData translation.ResponseData
-	content := completion.Choices[0].Message.Content
-	if err := json.Unmarshal([]byte(content), &responseData); err != nil {
-		var translations []translation.TranslatedSegment
-		if err2 := json.Unmarshal([]byte(content), &translations); err2 == nil {
-			responseData.Translations = translations
-		} else {
-			return nil, apperrors.Validation(fmt.Errorf("failed to unmarshal local LLM content: %w", err))
-		}
-	}
-
-	responseData.Usage = translation.UsageMetadata{
-		PromptTokenCount:     completion.Usage.PromptTokens,
-		CandidatesTokenCount: completion.Usage.CompletionTokens,
-		TotalTokenCount:      completion.Usage.TotalTokens,
-	}
-	return &responseData, nil
 }
 
 // CompleteText sends a plain text chat-completion request without JSON schema
@@ -351,7 +341,8 @@ type responseFormat struct {
 
 type chatCompletionResponse struct {
 	Choices []struct {
-		Message chatMessage `json:"message"`
+		FinishReason string      `json:"finish_reason"`
+		Message      chatMessage `json:"message"`
 	} `json:"choices"`
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`

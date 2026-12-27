@@ -71,8 +71,8 @@ func TestSaveSessionLog_Exclusive(t *testing.T) {
 	if err := SaveSessionLog(path, log); err != nil {
 		t.Fatalf("SaveSessionLog failed: %v", err)
 	}
-	if err := SaveSessionLog(path, log); err != nil {
-		t.Fatalf("SaveSessionLog should retry with a new name: %v", err)
+	if err := SaveSessionLog(path, log); err == nil {
+		t.Fatal("overwrote a concurrent session")
 	}
 }
 

@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/oukeidos/focst/internal/auth"
 	"github.com/oukeidos/focst/internal/language"
@@ -16,7 +14,6 @@ import (
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/openai"
-	"github.com/oukeidos/focst/internal/translation"
 	"golang.org/x/term"
 )
 
@@ -103,41 +100,6 @@ func loadNamesMapping(path, sourceCode, targetCode string) (map[string]string, e
 		nameDict[m.Source] = m.Target
 	}
 	return nameDict, nil
-}
-
-func printUsageStats(usage *translation.UsageMetadata, duration time.Duration, model string) {
-	printUsageStatsTo(os.Stdout, usage, duration, model)
-}
-
-func printUsageStatsTo(w io.Writer, usage *translation.UsageMetadata, duration time.Duration, model string) {
-	fmt.Fprintln(w, "\n--- Execution Stats ---")
-	fmt.Fprintf(w, "Time: %s\n", duration)
-	fmt.Fprintf(w, "Model: %s\n", model)
-	if usage != nil && usage.TotalTokenCount > 0 {
-		fmt.Fprintf(w, "Tokens: In=%d, Out=%d, Total=%d, Web=%d\n",
-			usage.PromptTokenCount, usage.CandidatesTokenCount, usage.TotalTokenCount, usage.WebSearchCount)
-
-		// Gemini Cost Estimation
-		// Reasoning tokens are billed as output tokens.
-		// Reasoning Tokens = Total - (Prompt + Candidates)
-		reasoningTokens := usage.TotalTokenCount - (usage.PromptTokenCount + usage.CandidatesTokenCount)
-		if reasoningTokens < 0 {
-			reasoningTokens = 0
-		}
-		billableOutput := usage.CandidatesTokenCount + reasoningTokens
-
-		pricing, ok := metadata.GeminiPricing(model)
-		if !ok {
-			return
-		}
-		inRate := pricing.InputPerMillion
-		outRate := pricing.OutputPerMillion
-
-		inCost := (float64(usage.PromptTokenCount) / 1_000_000) * inRate
-		outCost := (float64(billableOutput) / 1_000_000) * outRate
-
-		fmt.Fprintf(w, "Estimated Cost: $%.5f (Reasoning Tokens: %d)\n", inCost+outCost, reasoningTokens)
-	}
 }
 
 func estimateOpenAICost(model string, usage openai.Usage) float64 {

@@ -54,6 +54,7 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 	if u.OutputDetails != nil {
 		usage.ReasoningTokenCount = u.OutputDetails.ReasoningTokens
 	}
+	usage.EstimatedUSD = usage.EstimateUSD("openai", c.client.GetModelID())
 	invalid := func(msg string) (*translation.ResponseData, error) {
 		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("invalid OpenAI translation: %s", msg))
 	}
@@ -81,5 +82,5 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 			}
 		}
 	}
-	return translation.DecodeCloud(text.String(), usage)
+	return translation.DecodeResponse(text.String(), usage)
 }

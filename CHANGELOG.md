@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Protected newer subtitles during recovery, added explicit reuse of edited partial files, and kept partial progress, residue checks and reports across resumes.
+- Aligned reasoning overrides, numeric limits and local context checks. Incomplete local responses now retain usage and trigger retries. Glossary extraction respects the selected profile’s output limit.
+- Kept unrelated settings drafts from blocking translation and preserved advanced local profile fields on save.
+- Made OpenRouter the CLI default for name searches. Both search providers now require completed search evidence, validate results consistently and use a ten-minute deadline.
+- Unified CLI and GUI translation statistics, including server preparation time, token throughput, reported cost subtotals and direct price estimates for Luna and Helium.
+
 - Unified translation retries and timeouts across all four modes. New jobs default to three attempts per chunk with no timeout. An expired request can retry, while canceling the job stops retries.
 
 - Simplified the project name to FoCST in the GUI, CLI and README.

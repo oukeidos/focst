@@ -29,6 +29,7 @@ func ValidateGeminiThinkingLevel(model, level string) error {
 }
 
 type GeminiModel struct {
+	CachedPerMillion        float64
 	ID                      string
 	Label                   string
 	InputPerMillion         float64
@@ -37,6 +38,7 @@ type GeminiModel struct {
 }
 
 type OpenAIModel struct {
+	CachedPerMillion float64
 	ID               string
 	Label            string
 	InputPerMillion  float64
@@ -54,6 +56,7 @@ const (
 var GeminiModels = []GeminiModel{
 	{
 		ID:                      DefaultGeminiModel,
+		CachedPerMillion:        0.075,
 		Label:                   "Gemini 4 Hydrogen",
 		InputPerMillion:         1.50,
 		OutputPerMillion:        7.50,
@@ -61,6 +64,7 @@ var GeminiModels = []GeminiModel{
 	},
 	{
 		ID:                      "gemini-4-neon",
+		CachedPerMillion:        0.15,
 		Label:                   "Gemini 4 Neon",
 		InputPerMillion:         3.00,
 		OutputPerMillion:        15.00,
@@ -68,20 +72,25 @@ var GeminiModels = []GeminiModel{
 	},
 	{
 		ID:                      "gemini-4-carbon",
+		CachedPerMillion:        0.20,
 		Label:                   "Gemini 4 Carbon",
 		InputPerMillion:         4.00,
 		OutputPerMillion:        20.00,
 		ReasoningBilledAsOutput: true,
 	},
+	{ID: "gemini-helium", Label: "Gemini Helium", InputPerMillion: 1.50, CachedPerMillion: 0.075, OutputPerMillion: 7.50, ReasoningBilledAsOutput: true},
 }
 
+// Standard text prices from https://developers.openai.com/api/docs/pricing
 var OpenAIModels = []OpenAIModel{
 	{
 		ID:               DefaultOpenAINamesModel,
 		Label:            "GPT-6.2 Sol",
 		InputPerMillion:  2.00,
 		OutputPerMillion: 10.00,
+		CachedPerMillion: 0.10,
 	},
+	{ID: "gpt-6-luna", Label: "GPT-6 Luna", InputPerMillion: 0.10, CachedPerMillion: 0.01, OutputPerMillion: 0.50},
 }
 
 const (
@@ -99,6 +108,7 @@ func GeminiModelIDs() []string {
 }
 
 func GeminiPricing(modelID string) (GeminiModel, bool) {
+	modelID = strings.TrimPrefix(modelID, "models/")
 	for _, m := range GeminiModels {
 		if m.ID == modelID {
 			return m, true

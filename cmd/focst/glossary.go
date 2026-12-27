@@ -12,6 +12,7 @@ import (
 	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/prompt"
+	"github.com/oukeidos/focst/internal/translation"
 	"github.com/spf13/cobra"
 )
 
@@ -123,7 +124,9 @@ func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions
 	}
 	cfg.InputPath = args[0]
 	cfg.OutputPath = args[1]
-	cfg.MaxTokens = opts.maxTokens
+	if flagChanged(cmd, "max-tokens") || cfg.MaxTokens == 0 {
+		cfg.MaxTokens = opts.maxTokens
+	}
 	cfg.TranslationTimeout = opts.translationTimeout
 	cfg.ChunkSize = opts.chunkSize
 	cfg.ContextSize = opts.contextSize
@@ -153,7 +156,7 @@ func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions
 	defer stop()
 	started := time.Now()
 	result, err := runGlossaryExtractionPipeline(ctx, cfg)
-	printTextStats(&result.Usage, time.Since(started), cfg.Model)
+	printStats(cfg.Provider, result.Usage, translation.Timing{Elapsed: time.Since(started)}, cfg.Model)
 	if err != nil {
 		if ctx.Err() != nil {
 			logger.Warn("Glossary extraction canceled", "error", err)

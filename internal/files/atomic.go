@@ -11,8 +11,38 @@ import (
 	"github.com/oukeidos/focst/internal/logger"
 )
 
+// CreateNew reserves exactly the requested name, even if another writer
+// created a file after the caller checked that the name was available.
+func CreateNew(path string, data []byte, perms os.FileMode) error {
+	return atomicWrite(path, data, perms, true)
+}
+
+func createExclusive(path string, data []byte, perms os.FileMode) error {
+	if err := RejectSymlinkPath(path); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perms)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+	}
+	return err
+}
+
 // AtomicWrite writes data to a temp file and renames it into place.
 func AtomicWrite(path string, data []byte, perms os.FileMode) error {
+	return atomicWrite(path, data, perms, false)
+}
+
+func atomicWrite(path string, data []byte, perms os.FileMode, exclusive bool) error {
 	if err := RejectSymlinkPath(path); err != nil {
 		return err
 	}
@@ -43,14 +73,23 @@ func AtomicWrite(path string, data []byte, perms os.FileMode) error {
 	if err := tmpFile.Close(); err != nil {
 		return fmt.Errorf("failed to close temp file: %w", err)
 	}
-	if err := renameAtomic(tmpPath, path); err != nil {
+	if exclusive {
+		// Publishing a completed inode avoids exposing partially written subtitles.
+		if err := os.Link(tmpPath, path); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return err
+			}
+			// Some removable or network file systems do not support hard links.
+			return createExclusive(path, data, perms)
+		}
+	} else if err := renameAtomic(tmpPath, path); err != nil {
 		return fmt.Errorf("failed to rename temp file to destination: %w", err)
 	}
 	if err := syncDir(dir); err != nil {
 		logger.Warn("Directory fsync failed (safe to ignore on some platforms)", "path", dir, "error", err)
 	}
 
-	cleanup = false
+	cleanup = exclusive
 	return nil
 }
 

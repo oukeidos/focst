@@ -115,3 +115,47 @@ func TestLocalSelectionAndOrbit(t *testing.T) {
 		t.Fatal("animation still running")
 	}
 }
+
+func TestRouteDraftsAndProfilePreservation(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	profile := llamaserver.DefaultProfile()
+	l := &profile.Launch
+	l.Mode = llamaserver.ModeExternal
+	l.Threads = 6
+	l.CacheRAM = "2048"
+	l.Host = "localhost"
+	l.LogFile = "saved.log"
+	if err := llamaserver.SaveProfiles(llamaserver.Profiles{"demo": profile}); err != nil {
+		t.Fatal(err)
+	}
+	a.config.Selection.Profile = "demo"
+	a.showSettingsWindow()
+	p := a.panel
+	fields := widgets[*settingEntry](p.content)
+	fields[1].SetText("6")
+	if !p.flushFor("cloud") || !loadSelection(app.Preferences()).Cloud.PresetLevel {
+		t.Fatal("lost preset level origin")
+	}
+	fields[0].SetText("vendor/example")
+	if !p.flushFor("cloud") || a.config.Selection.Cloud.Level != "" {
+		t.Fatal(a.config.Selection)
+	}
+	widgets[*settingSelect](p.content)[2].SetSelected("low")
+	fields[0].SetText("vendor/other")
+	if !p.flushFor("cloud") || a.config.Selection.Cloud.Level != "low" {
+		t.Fatal("lost explicit effort")
+	}
+	fields[1].SetText("0")
+	press(t, p.content, "Local")
+	if !p.flushFor("local") || p.flushFor("cloud") {
+		t.Fatal("hidden cloud validation")
+	}
+	widgets[*settingEntry](p.content)[1].SetText("demo-change")
+	press(t, p.content, "Save profile")
+	profiles, err := llamaserver.LoadProfiles()
+	got := profiles["demo"].Launch
+	if err != nil || got.ModelAlias != "demo-change" || got.Threads != 6 || got.CacheRAM != l.CacheRAM || got.Host != l.Host || got.LogFile != l.LogFile {
+		t.Fatal(got, err)
+	}
+}

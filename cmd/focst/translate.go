@@ -154,7 +154,6 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	}
 	logger.Init(logLevel, logFileW)
 
-	startTime := time.Now()
 	var nameMapping map[string]string
 	if opts.namesPath != "" {
 		nameMapping, err = loadNamesMapping(opts.namesPath, opts.sourceLangCode, opts.targetLangCode)
@@ -231,11 +230,7 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	result, err := pipeline.RunTranslation(ctx, cfg)
 
 	// Always print stats (even on partial success)
-	if cfg.Provider == pipeline.ProviderGemini {
-		printUsageStats(&result.Usage, time.Since(startTime), cfg.Model)
-	} else {
-		printTextStats(&result.Usage, time.Since(startTime), cfg.Model)
-	}
+	printStats(cfg.Provider, result.Usage, result.Timing, cfg.Model)
 
 	if err != nil {
 		if ctx.Err() != nil {

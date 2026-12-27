@@ -35,6 +35,12 @@ type RequestSettings struct {
 
 // SessionLog stores the state of a translation session for later repair.
 type SessionLog struct {
+	ResidueScripts    string `json:"residue_scripts,omitempty"`
+	ResidueCandidates string `json:"residue_candidates,omitempty"`
+	ResidueReport     string `json:"residue_report,omitempty"`
+	// Empty for older v8 jobs, "absent" before the first partial write.
+	OutputHash string `json:"output_hash,omitempty"`
+
 	NamesID           string           `json:"names_id,omitempty"`
 	ChunkStates       []string         `json:"chunk_states,omitempty"`
 	PromptCPL         bool             `json:"prompt_cpl,omitempty"`
@@ -100,6 +106,14 @@ func (log *SessionLog) Validate() error {
 		}
 	default:
 		return fmt.Errorf("unknown recovery provider %q", log.Provider)
+	}
+	if log.ResidueScripts != "" && log.Provider != "openrouter" && log.Provider != "local" {
+		return fmt.Errorf("residue repair requires OpenRouter or Local")
+	}
+	for _, path := range []string{log.ResidueReport, log.ResidueCandidates} {
+		if path != "" && (log.ResidueScripts == "" || !filepath.IsLocal(path) || filepath.Clean(path) == ".") {
+			return fmt.Errorf("invalid recovery residue output path")
+		}
 	}
 	if log.RequestSettings == nil {
 		return fmt.Errorf("recovery log has no request_settings")
@@ -261,7 +275,7 @@ func SaveSessionLog(path string, log *SessionLog) error {
 	if err != nil {
 		return err
 	}
-	return files.AtomicWriteExclusive(path, data, 0600)
+	return files.CreateNew(path, data, 0600)
 }
 
 // GenerateRecoveryPath creates a unique filename for the recovery session log.

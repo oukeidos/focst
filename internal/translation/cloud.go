@@ -35,9 +35,9 @@ func CloudSchema() map[string]any {
 	}
 }
 
-// DecodeCloud accepts the requested object and the bare arrays returned by
+// DecodeResponse accepts the requested object and the bare arrays returned by
 // some models. Keep usage on malformed output so failed attempts are counted.
-func DecodeCloud(content string, usage UsageMetadata) (*ResponseData, error) {
+func DecodeResponse(content string, usage UsageMetadata) (*ResponseData, error) {
 	out := &ResponseData{Usage: usage}
 	if err := json.Unmarshal([]byte(content), out); err != nil {
 		var rows []TranslatedSegment

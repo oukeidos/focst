@@ -95,11 +95,12 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 		usage.CachedTokenCount = int(u.CachedContentTokenCount)
 		usage.TotalTokenCount = int(u.TotalTokenCount)
 	}
+	usage.EstimatedUSD = usage.EstimateUSD("gemini", c.model)
 	text, err := extractResponseText(resp)
 	if err != nil {
 		return &translation.ResponseData{Usage: usage}, apperrors.Validation(err)
 	}
-	return translation.DecodeCloud(text, usage)
+	return translation.DecodeResponse(text, usage)
 }
 
 func extractResponseText(resp *genai.GenerateContentResponse) (string, error) {

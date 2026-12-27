@@ -10,6 +10,7 @@ func TestGeminiModelIDs(t *testing.T) {
 		"gemini-4-hydrogen",
 		"gemini-4-neon",
 		"gemini-4-carbon",
+		"gemini-helium",
 	}
 	if got := GeminiModelIDs(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("GeminiModelIDs() = %v, want %v", got, want)

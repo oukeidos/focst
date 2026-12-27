@@ -17,6 +17,7 @@ import (
 	"github.com/oukeidos/focst/internal/prompt"
 	"github.com/oukeidos/focst/internal/residue"
 	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
 	"github.com/spf13/cobra"
 )
 
@@ -231,6 +232,9 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 	defer stop()
 	cfg.TranslationTimeout = opts.translationTimeout
 	cfg.MaxTokens = opts.maxTokens
+	if err := cfg.LlamaServer.ValidateCapacity(1, cfg.MaxTokens); err != nil {
+		return err
+	}
 	client, closeClient, err := pipeline.OpenTextClient(ctx, cfg)
 	if err != nil {
 		return err
@@ -253,7 +257,7 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 		MaxTokens:           opts.maxTokens,
 		ProtectedRenderings: protected,
 	})
-	printTextStats(&result.Usage, time.Since(started), cfg.Model)
+	printStats(cfg.Provider, result.Usage, translation.Timing{Elapsed: time.Since(started)}, cfg.Model)
 	if err != nil {
 		return err
 	}

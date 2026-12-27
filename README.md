@@ -83,8 +83,9 @@ Google model and compatible thinking level.
 Name extraction is a separate web search. **Names → Extract** lets you choose
 OpenRouter or OpenAI independently of translation. New GUI installations start
 with OpenRouter. Existing GUI translation settings retain OpenAI for names.
-The CLI defaults to OpenAI (`gpt-6.2-sol`) and also supports
-`names --service openrouter`, which defaults to `openai/gpt-6.2-sol`. Override
+The CLI defaults to OpenRouter. Use `names --service openai` for direct GPT-6.2 Sol.
+Both services require evidence of a completed search and have a ten-minute
+deadline. The default OpenRouter search model is `openai/gpt-6.2-sol`. Override
 the OpenRouter search model with `--model` or save it with
 `focst config set names-model MODEL_ID --mode openrouter`. This leaves the
 translation model unchanged. Applying an existing `--names` file requires no search.
@@ -236,6 +237,12 @@ focst translate input.srt out.srt --preset luna --mode openai
 focst input.srt out.srt --mode openrouter --model deepseek/deepseek-v4.1-flash-1214 --reasoning-effort none
 ```
 
+An explicit OpenRouter reasoning switch, effort or token budget replaces the
+saved reasoning settings, including when resuming. Conflicting switches and
+simultaneous effort and token budgets are rejected. In the GUI, editing a
+preset model ID clears its inherited reasoning level. An explicitly selected
+level is retained when supported by the new provider.
+
 ### Gemini thinking level
 
 Choose **Translation → Cloud → Google → Reasoning** in the GUI or use `--thinking-level` in the CLI.
@@ -341,7 +348,8 @@ random jitter and caps the total delay at 60 seconds. Use
 
 ### Safety Guards and Limits
 
-- Concurrency is clamped to 1-20.
+- Both interfaces require 1–20 concurrent requests and a positive explicit output limit.
+- For managed local servers, concurrency must fit the slot count. The output limit must leave room for the prompt in each slot. Glossary extraction uses the selected local profile’s output limit unless overridden.
 - Chunk size and context size are capped at 200 and 20.
 - Name extraction max tokens are capped at 128000.
 - Output overwrite is opt-in (`--yes` or `-y`), otherwise the CLI prompts.
@@ -354,6 +362,8 @@ random jitter and caps the total delay at 60 seconds. Use
   - `basename_recovery_0.json` to `_9.json`
   - `basename_recovery_<UUID>.json`
 - `focst repair <session_log.json>` retries only failed chunks using the recorded timeout and retry settings. An explicit `--translation-timeout` overrides the saved timeout for repair.
+- A verified partial subtitle is updated in place. If another job took its filename before the first successful chunk, FoCST chooses a separate filename. If completed cues were edited or the v8 log lacks a checksum, review the file first. Confirm in the GUI or pass `--reuse-output` to merge those cues into a separate copy. Use `--force-repair` to translate every chunk again.
+- Jobs started with residue repair repeat the final check after all chunks succeed. This can incur additional API charges. Requested reports stay under the recovery directory. A path outside it is reduced to its filename, and occupied names get a suffix.
 - Keep relative paths to the input, output, dictionary and glossary intact. If a generated glossary was unsaved, a temporary `*.glossary.json` beside the log is needed for repair and is removed on success.
 - Both front ends restore the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
 - This release uses v8 logs. Resume v4–v7 jobs with the version that created them or start a fresh translation. FoCST leaves unsupported logs untouched. The GUI and CLI accept v8 logs from all four modes. If a GUI job used an in-memory name mapping, select the same dictionary in the GUI or use `focst repair SESSION.json --names DICTIONARY.json`.
@@ -384,7 +394,8 @@ Language behavior:
 
 - API usage is billed by the providers (Gemini/OpenAI/OpenRouter).
 - Rate limits and quotas are enforced by providers and may cause retries or failures.
-- FoCST estimates costs for listed Gemini models and OpenAI name searches. For direct OpenAI translation the CLI reports tokens, and the GUI estimates cost when pricing is available. OpenRouter costs reflect reported amounts, which can be incomplete or unavailable. Local translation has no cloud API charge.
+- CLI translation stats and GUI **Job details** show provider-reported input, output, reasoning and cached tokens. Throughput divides provider token counts by full run time, including server preparation and retries. Credential prompts and overwrite confirmations are excluded.
+- Known direct models use estimated standard text prices from [OpenAI](https://developers.openai.com/api/docs/pricing) and [Google](https://aistudio.google.com/docs/pricing), including cached input. OpenRouter costs are reported totals, subtotals when some requests omit cost, or unavailable. Local translation has no cloud API charge. Missing usage, discounts and service tiers can affect the final bill.
 
 ## Troubleshooting / FAQ
 

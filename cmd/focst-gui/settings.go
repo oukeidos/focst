@@ -92,6 +92,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		}
 		level.SetOptions(append([]string{modelDefault}, values...))
 	}
+	inheritedLevel := false
 	populate := func(choice cloudChoice) {
 		editing = true
 		defer func() { editing = false }()
@@ -101,6 +102,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 				label = labels[i]
 			}
 		}
+		inheritedLevel = choice.PresetLevel
 		preset.SetSelected(label)
 		route.SetOptions([]string{"OpenRouter", "OpenAI", "Google"})
 		route.SetSelected(providerName(choice.Provider))
@@ -144,7 +146,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		if effort == modelDefault {
 			effort = ""
 		}
-		choice := cloudChoice{service(), strings.TrimSpace(model.Text), effort, integer(concurrency), integer(limit), cpl.SelectedIndex() == 1}
+		choice := cloudChoice{Provider: service(), Model: strings.TrimSpace(model.Text), Level: effort, Concurrency: integer(concurrency), MaxTokens: integer(limit), PromptCPL: cpl.SelectedIndex() == 1, PresetLevel: inheritedLevel && effort != ""}
 		cfg, err := choice.config()
 		if err != nil {
 			return err
@@ -158,6 +160,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		return nil
 	}, model, limit, concurrency)
 
+	group.scope = "cloud"
 	preset.OnChanged = func(s string) {
 		if editing {
 			return
@@ -196,7 +199,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 			preset.SetSelected("Custom")
 		}
 		setLevels(service(), model.Text)
-		if slices.Contains(level.Options, oldLevel) {
+		if (!inheritedLevel || known) && slices.Contains(level.Options, oldLevel) {
 			level.SetSelected(oldLevel)
 		} else {
 			level.SetSelected(modelDefault)
@@ -214,17 +217,22 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		defer func() { editing = false }()
 		previous := level.Selected
 		setLevels(service(), value)
-		if !slices.Contains(level.Options, previous) {
+		if inheritedLevel || !slices.Contains(level.Options, previous) {
 			level.SetSelected(modelDefault)
 		}
 	}
-	level.OnChanged = func(string) {
+	cpl.OnChanged = func(string) {
 		if !editing {
 			custom()
 			group.changed()
 		}
 	}
-	cpl.OnChanged = level.OnChanged
+	level.OnChanged = func(value string) {
+		if !editing {
+			inheritedLevel = false
+		}
+		cpl.OnChanged(value)
+	}
 	form := stack(9, columns(labeled("Preset", preset), labeled("Provider", route)), labeled("Model ID", model), labeled("Reasoning", level),
 		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", limit)),
 		inset(6, 4, 0, 0, widget.NewSeparator()), bold("Subtitle layout"),
@@ -455,7 +463,10 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	}
 	read := func() (string, llamaserver.Profile, error) {
 		id := strings.TrimSpace(name.Text)
-		p := llamaserver.DefaultProfile()
+		p, exists := profiles[selected]
+		if !exists {
+			p = llamaserver.DefaultProfile()
+		}
 		if id == "" || id == blank || id == gemma || id == "gemma-31b" {
 			return id, p, fmt.Errorf("choose a profile name")
 		}
@@ -471,17 +482,25 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		l.CtxSize = integer(ctx)
 		l.Port = integer(port)
 		l.Parallel = integer(slots)
-		l.LoadTimeout = time.Duration(integer(timeout)) * time.Second
+		if auto.SelectedIndex() == 0 {
+			seconds, err := number("Load timeout", timeout.Text, 1, 2147483647, false)
+			if err != nil {
+				return id, p, err
+			}
+			l.LoadTimeout = time.Duration(seconds) * time.Second
+		}
 		l.CacheType = raw(cache)
 		l.FlashAttention = raw(flash)
 		l.Reasoning = raw(reasoning)
 		l.GPUOnly = gpu.Checked
 		l.GPULayers = strings.TrimSpace(layers.Text)
+		l.ExtraArgs = nil
 		for _, arg := range strings.Split(extra.Text, "\n") {
 			if v := strings.TrimSpace(arg); v != "" {
 				l.ExtraArgs = append(l.ExtraArgs, v)
 			}
 		}
+		l.Mode = llamaserver.ModeStart
 		l.BaseURL = llamaserver.BaseURL(l.Host, l.Port)
 		if auto.SelectedIndex() != 0 {
 			l.Mode = llamaserver.ModeExternal

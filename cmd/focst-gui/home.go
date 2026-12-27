@@ -18,7 +18,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/oukeidos/focst/internal/llamaserver"
-	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/translation"
 	"github.com/oukeidos/focst/internal/translator"
@@ -337,31 +336,22 @@ func (a *focstApp) drawProgress() {
 	o.Refresh()
 }
 
+func (j *jobView) stats() translation.Stats {
+	return translation.Summarize(j.provider, j.model, j.usage, translation.Timing{Elapsed: j.elapsed, ServerPreparation: j.load})
+}
+
 func (j *jobView) cost() string {
-	u := j.usage
-	if j.provider == pipeline.ProviderLocal {
-		return "Local · no API cost"
+	s := j.stats()
+	if s.CostLabel == "Reported cost" {
+		return fmt.Sprintf("$%.6f", s.USD)
 	}
-	if u.CostReported && !u.CostUnavailable {
-		return fmt.Sprintf("$%.6f", u.Cost)
+	if s.CostLabel == "Reported subtotal" {
+		return fmt.Sprintf("Subtotal $%.6f", s.USD)
 	}
-	if u.TotalTokenCount > 0 {
-		var in, out float64
-		if j.provider == pipeline.ProviderGemini {
-			if m, ok := metadata.GeminiPricing(j.model); ok {
-				in, out = m.InputPerMillion, m.OutputPerMillion
-			}
-		}
-		if j.provider == pipeline.ProviderOpenAI {
-			if m, ok := metadata.OpenAIPricing(j.model); ok {
-				in, out = m.InputPerMillion, m.OutputPerMillion
-			}
-		}
-		if in > 0 {
-			return fmt.Sprintf("Est. $%.6f", (float64(u.PromptTokenCount)*in+float64(u.TotalTokenCount-u.PromptTokenCount)*out)/1e6)
-		}
+	if s.CostLabel == "Estimated Cost" {
+		return fmt.Sprintf("Est. $%.6f", s.USD)
 	}
-	return "Cost unavailable"
+	return s.Cost()
 }
 
 func (a *focstApp) jobDetails() {
@@ -370,9 +360,21 @@ func (a *focstApp) jobDetails() {
 		return
 	}
 	w := fyne.CurrentApp().NewWindow("FoCST · Job details")
-	info := fmt.Sprintf("%s   ·   %s\n%s\n%s   ·   %d tokens", j.model, providerName(j.provider), j.counter(), j.cost(), j.usage.TotalTokenCount)
+	s := j.stats()
+	u := s.Usage
+	info := fmt.Sprintf("%s   ·   %s\n%s\n%s", j.model, providerName(j.provider), j.counter(), s.Cost())
+	if u.CostReported && u.CostUnavailable {
+		info += "\nSome requests did not report a cost."
+	}
 	if j.load > 0 {
 		info += fmt.Sprintf("\nServer preparation   %.2fs", j.load.Seconds())
+	}
+	if u.TotalTokenCount > 0 {
+		info += fmt.Sprintf("\n\nTokens   %d in   ·   %d out   ·   %d total\nReasoning   %d   ·   Cached   %d", u.PromptTokenCount, u.CandidatesTokenCount, u.TotalTokenCount, u.ReasoningTokenCount, u.CachedTokenCount)
+		if u.CacheWriteTokenCount > 0 {
+			info += fmt.Sprintf("   ·   Cache write   %d", u.CacheWriteTokenCount)
+		}
+		info += fmt.Sprintf("\nOutput   %.2f tok/s   ·   Total   %.2f tok/s\nAveraged over the full run (%.2fs)", s.OutputRate, s.TotalRate, j.elapsed.Seconds())
 	}
 	for _, x := range []string{j.input, j.output, j.log, j.problem} {
 		if x != "" {

@@ -58,7 +58,7 @@ func newNamesCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.sourceName, "source", "Japanese", "Source language name (e.g. Japanese)")
 	cmd.Flags().StringVar(&opts.targetName, "target", "Korean", "Target language name (e.g. Korean)")
 	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", 16384, "Max output tokens including reasoning")
-	cmd.Flags().StringVar(&opts.service, "service", "openai", "External search service (openai or openrouter)")
+	cmd.Flags().StringVar(&opts.service, "service", "openrouter", "External search service (openai or openrouter)")
 	cmd.Flags().StringVar(&opts.searchEvidencePath, "search-evidence", "", "OpenRouter search calls and citations output file")
 	addProviderFlags(cmd, &opts.modeOptions)
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite output file without asking")
@@ -119,12 +119,11 @@ func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
 		logger.Warn("Output path adjusted to avoid overwrite", "original", originalOutputPath, "effective", outputPath)
 	}
 
-	const openAIMaxTokens = 128000
 	maxTokensVal := opts.maxTokens
-	if maxTokensVal > openAIMaxTokens {
-		logger.Warn("Max tokens clamped", "requested", maxTokensVal, "effective", openAIMaxTokens)
-		maxTokensVal = openAIMaxTokens
+	if maxTokensVal < 1 || maxTokensVal > names.MaxOutputTokens {
+		return fmt.Errorf("--max-tokens must be between 1 and %d", names.MaxOutputTokens)
 	}
+	logger.Info("Name extraction service", "provider", opts.service)
 
 	sourceCode, err := resolveLanguageCode(opts.sourceName)
 	if err != nil {

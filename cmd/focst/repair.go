@@ -15,15 +15,15 @@ import (
 
 var (
 	runRepairPipeline    = pipeline.RunRepair
-	printRepairStatsFunc = printUsageStats
+	printRepairStatsFunc = printStats
 )
 
 type repairOptions struct {
 	modeOptions
-	namesPath          string
-	forceRepair        bool
-	translationTimeout time.Duration
-	debug              bool
+	namesPath                string
+	forceRepair, reuseOutput bool
+	translationTimeout       time.Duration
+	debug                    bool
 }
 
 func newRepairCmd() *cobra.Command {
@@ -44,6 +44,8 @@ func newRepairCmd() *cobra.Command {
 	cmd.SetUsageTemplate(subcommandUsageTemplate)
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Original names file for a session with an in-memory dictionary")
 	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Ignore existing output and re-translate all chunks")
+	cmd.Flags().BoolVar(&opts.reuseOutput, "reuse-output", false, "Use edited or unverified partial output and save the result separately")
+	cmd.MarkFlagsMutuallyExclusive("reuse-output", "force-repair")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", 0, "Override the saved per-attempt timeout (e.g. 120s, 0 disables)")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
 	addProviderFlags(cmd, &opts.modeOptions)
@@ -51,7 +53,7 @@ func newRepairCmd() *cobra.Command {
 }
 
 func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
-	startTime := time.Now()
+
 	logPath := args[0]
 
 	logLevel := logger.LevelInfo
@@ -72,6 +74,13 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 		return err
 	}
 	cfg.RecoveryHash = hash
+	if opts.reuseOutput {
+		plan, err := recovery.PlanOutput(logPath, log, false)
+		if err != nil {
+			return err
+		}
+		cfg.ReuseOutputHash = plan.ReuseHash
+	}
 	if opts.namesPath != "" {
 		if log.NamesID == "" || log.NamesPath != "" {
 			return fmt.Errorf("--names requires a session with an in-memory dictionary")
@@ -83,10 +92,6 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 	}
 	if err := authorize(&cfg, &opts.modeOptions); err != nil {
 		return err
-	}
-	stats := printRepairStatsFunc
-	if cfg.Provider != pipeline.ProviderGemini {
-		stats = printTextStats
 	}
 	overrides := map[string]bool{}
 	for _, flag := range []string{"model", "thinking-level", "translation-timeout", "openrouter-reasoning-enabled", "reasoning-effort", "openrouter-reasoning-max-tokens"} {
@@ -109,20 +114,18 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 	ctx, stop := signalContext()
 	defer stop()
 	result, err := runRepairPipeline(ctx, cfg)
-
-	if err != nil {
-		if ctx.Err() != nil {
-			logger.Warn("Repair canceled", "error", err)
-			return ctx.Err()
-		}
-		if shouldPrintRepairStats(result) {
-			stats(&result.Usage, time.Since(startTime), result.Model)
-		}
-		return err
+	if result.OutputPath != "" {
+		logger.Info("Repair output", "path", result.OutputPath, "remaining", result.FailedChunks)
 	}
-	stats(&result.Usage, time.Since(startTime), result.Model)
 
-	return nil
+	if err == nil || shouldPrintRepairStats(result) {
+		printRepairStatsFunc(cfg.Provider, result.Usage, result.Timing, result.Model)
+	}
+	if err != nil && ctx.Err() != nil {
+		logger.Warn("Repair canceled", "error", err)
+		return ctx.Err()
+	}
+	return err
 }
 
 func shouldPrintRepairStats(result pipeline.RepairResult) bool {

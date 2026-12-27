@@ -18,12 +18,17 @@ import (
 
 // RepairResult contains the result of a repair operation.
 type RepairResult struct {
-	Model string
-	Usage translation.UsageMetadata
+	Timing                    translation.Timing
+	OutputPath                string
+	Status                    TranslationStatus
+	FailedChunks, TotalChunks int
+	Model                     string
+	Usage                     translation.UsageMetadata
 }
 
 // RunRepair executes the session repair pipeline.
-func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
+func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error) {
+	defer cfg.measure(&out.Timing)()
 	var notes []string
 	cfg, notes = cfg.Normalize()
 	for _, note := range notes {
@@ -105,8 +110,10 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency = runtimeLog.ChunkSize, runtimeLog.ContextSize, runtimeLog.Concurrency
 	cfg.MaxTokens = runtimeLog.MaxTokens
 	cfg.PromptCPL = runtimeLog.PromptCPL
-	if l := cfg.LlamaServer; cfg.Provider == ProviderLocal && l.Mode == "start" && l.Parallel > 0 && l.CtxSize > 0 && (cfg.MaxTokens >= l.CtxSize/l.Parallel || cfg.Concurrency > l.Parallel) {
-		return RepairResult{}, fmt.Errorf("local context or slot count is too small for the original request settings")
+	if cfg.Provider == ProviderLocal {
+		if err := cfg.LlamaServer.ValidateCapacity(cfg.Concurrency, cfg.MaxTokens); err != nil {
+			return RepairResult{}, err
+		}
 	}
 	if err := cfg.validateModel(); err != nil {
 		return RepairResult{}, fmt.Errorf("invalid recovery model settings: %w", err)
@@ -145,7 +152,34 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	}
 	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
 	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
-	tr, _, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
+	output, err := recovery.PlanOutput(cfg.LogPath, logFile, cfg.ForceRepair)
+	if err != nil {
+		return RepairResult{}, err
+	}
+	if output.ReuseHash != "" && cfg.ReuseOutputHash != output.ReuseHash {
+		return RepairResult{}, fmt.Errorf("partial output changed or has no checksum. Review it and use --reuse-output to merge into a new file, or --force-repair to start over")
+	}
+	resolvedOutputPath = output.Destination
+	cfg.ResidueScripts = logFile.ResidueScripts
+	cfg.RepairResidue = cfg.ResidueScripts != ""
+	cfg.SaveResidueCandidatesPath, err = recovery.ArtifactOutput(cfg.LogPath, logFile.ResidueCandidates)
+	if err != nil {
+		return RepairResult{}, err
+	}
+	cfg.ResidueReportPath, err = recovery.ArtifactOutput(cfg.LogPath, logFile.ResidueReport)
+	if err != nil {
+		return RepairResult{}, err
+	}
+	if cfg.RepairResidue {
+		logger.Info("Resuming residue checks after translation", "scripts", cfg.ResidueScripts, "candidates", cfg.SaveResidueCandidatesPath, "report", cfg.ResidueReportPath)
+		if cfg.SaveResidueCandidatesPath == resolvedOutputPath || cfg.ResidueReportPath == resolvedOutputPath || (cfg.SaveResidueCandidatesPath != "" && cfg.SaveResidueCandidatesPath == cfg.ResidueReportPath) {
+			return RepairResult{}, fmt.Errorf("residue and subtitle outputs must be distinct")
+		}
+	}
+	if output.ReuseHash != "" {
+		runtimeLog.OutputHash = output.ReuseHash
+	}
+	tr, client, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
 	if err != nil {
 		return RepairResult{}, err
 	}
@@ -161,7 +195,7 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	// 3. Repair
 	logger.Info("Starting repair", "model", runtimeLog.Model, "failed_chunks", len(runtimeLog.FailedChunks))
 	tracker := trackChunks(cfg.OnProgress)
-	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, resolvedOutputPath, cfg.ForceRepair, tracker.observe)
+	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, output.Source, cfg.ForceRepair, tracker.observe)
 	if err != nil && len(translated) == 0 {
 		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair failed: %w", err)
 	}
@@ -177,18 +211,20 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 		status := "Success"
 		logger.Info("Repair finished", "status", status)
 
-		outSegments := translated
-		if !logFile.NoPostprocess {
-			logger.Info("Performing post-processing")
-			outSegments = srt.PostprocessWithOptions(outSegments, tgtLang.Code, tgtLang.DefaultCPS, !logFile.NoLangPostprocess)
-		} else {
-			logger.Info("Post-processing skipped")
+		cfg.NoPostprocess, cfg.NoLangPostprocess = logFile.NoPostprocess, logFile.NoLangPostprocess
+		cfg.InputPath = runtimeLog.InputPath
+		outSegments, extra, finishErr := finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, resolvedOutputPath, finalMapping)
+		result := RepairResult{Model: cfg.Model, Usage: addUsage(tr.GetUsage(), extra), TotalChunks: logFile.TotalChunks}
+		if finishErr != nil {
+			return result, finishErr
 		}
-
+		if h, e := recovery.HashFile(cfg.LogPath); e != nil || h != origHash {
+			return result, fmt.Errorf("recovery log changed during final processing")
+		}
 		// Use resolved output path
 		logger.Info("Saving results to output file", "path", resolvedOutputPath)
-		if err := srt.Save(resolvedOutputPath, outSegments); err != nil {
-			return RepairResult{}, fmt.Errorf("failed to save output file: %w", err)
+		if err := output.Save(outSegments); err != nil {
+			return result, fmt.Errorf("failed to save output file: %w", err)
 		}
 		logger.Info("Saved results", "path", resolvedOutputPath)
 
@@ -206,44 +242,52 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 				}
 			}
 		}
-	} else {
-		status := recovery.CalculateStatus(len(newFailed), logFile.TotalChunks)
-		logger.Info("Repair finished", "status", status)
-
-		// Preserve new successes in partial output before advancing the log.
-		if err := srt.Save(resolvedOutputPath, translated); err != nil {
-			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, err
-		}
-		logFile.LogVersion = recovery.CurrentLogVersion
-		if plan := tr.ChunkPlan(); len(plan.Chunks) > 0 {
-			logFile.ChunkPlan = &plan
-		}
-		logFile.Model = cfg.Model
-		logFile.BaseURL = cfg.BaseURL
-		logFile.RequestSettings = requestSettings(cfg)
-		if ctx.Err() != nil {
-			logFile.StatusReason = "canceled"
-		} else {
-			logFile.StatusReason = ""
-		}
-		logFile.FailedChunks = newFailed
-		tracker.record(logFile, ctx.Err() != nil)
-		logFile.Status = status
-		if err := recovery.UpdateSessionLog(cfg.LogPath, logFile, origHash); err != nil {
-			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("failed to update recovery log: %w", err)
-		} else {
-			logger.Warn("Partial repair - session log updated", "path", cfg.LogPath)
-		}
-		if ctx.Err() != nil {
-			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, ctx.Err()
-		}
-		if err != nil {
-			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair failed: %w", err)
-		}
-		return RepairResult{Model: runtimeLog.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair finished with %d failed chunks", len(newFailed))
+		result.Status, result.OutputPath = TranslationStatusSuccess, resolvedOutputPath
+		return result, nil
 	}
+	status := recovery.CalculateStatus(len(newFailed), logFile.TotalChunks)
+	logger.Info("Repair finished", "status", status)
 
-	return RepairResult{Model: runtimeLog.Model, Usage: tr.GetUsage()}, nil
+	// Preserve new successes in partial output before advancing the log.
+	if err := output.Save(translated); err != nil {
+		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, err
+	}
+	logFile.OutputPath, hashErr = recovery.ToRelativeOutputPath(cfg.LogPath, resolvedOutputPath)
+	if hashErr != nil {
+		return RepairResult{}, hashErr
+	}
+	logFile.OutputHash, hashErr = recovery.HashFileHex(resolvedOutputPath)
+	if hashErr != nil {
+		return RepairResult{}, hashErr
+	}
+	logFile.LogVersion = recovery.CurrentLogVersion
+	if plan := tr.ChunkPlan(); len(plan.Chunks) > 0 {
+		logFile.ChunkPlan = &plan
+	}
+	logFile.Model = cfg.Model
+	logFile.BaseURL = cfg.BaseURL
+	logFile.RequestSettings = requestSettings(cfg)
+	if ctx.Err() != nil {
+		logFile.StatusReason = "canceled"
+	} else {
+		logFile.StatusReason = ""
+	}
+	logFile.FailedChunks = newFailed
+	tracker.record(logFile, ctx.Err() != nil)
+	logFile.Status = status
+	if err := recovery.UpdateSessionLog(cfg.LogPath, logFile, origHash); err != nil {
+		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("failed to update recovery log: %w", err)
+	} else {
+		logger.Warn("Partial repair - session log updated", "path", cfg.LogPath)
+	}
+	result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), OutputPath: resolvedOutputPath, Status: translationStatusFromRecovery(status), FailedChunks: len(newFailed), TotalChunks: logFile.TotalChunks}
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
+	if err != nil {
+		return result, fmt.Errorf("repair failed: %w", err)
+	}
+	return result, fmt.Errorf("repair finished with %d failed chunks", len(newFailed))
 }
 
 func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error) {
@@ -265,21 +309,13 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 	if cfg.Provider == ProviderGemini && !cfg.RepairOverrides["thinking-level"] {
 		cfg.GeminiThinkingLevel = r.GeminiThinkingLevel
 	}
-	if !cfg.RepairOverrides["openrouter-reasoning-enabled"] {
-		cfg.OpenRouterReasoningEnabled = nil
+	// A one-off reasoning selection replaces the entire saved selection.
+	overrides := cfg.RepairOverrides
+	if !overrides["openrouter-reasoning-enabled"] && !overrides["reasoning-effort"] && !overrides["openrouter-reasoning-max-tokens"] {
+		cfg.OpenRouterReasoningEnabled, cfg.ReasoningEffort, cfg.OpenRouterReasoningMaxTokens = nil, "", 0
 		if r.Reasoning != nil {
 			cfg.OpenRouterReasoningEnabled = r.Reasoning.Enabled
-		}
-	}
-	if !cfg.RepairOverrides["reasoning-effort"] {
-		cfg.ReasoningEffort = ""
-		if r.Reasoning != nil {
 			cfg.ReasoningEffort = r.Reasoning.Effort
-		}
-	}
-	if !cfg.RepairOverrides["openrouter-reasoning-max-tokens"] {
-		cfg.OpenRouterReasoningMaxTokens = 0
-		if r.Reasoning != nil {
 			cfg.OpenRouterReasoningMaxTokens = r.Reasoning.MaxTokens
 		}
 	}

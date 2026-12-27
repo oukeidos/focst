@@ -94,7 +94,7 @@ func resolveCloudSettings(cmd *cobra.Command, o *modeOptions, forNames bool, con
 		c.Model = firstNonempty(o.modelName, defaultModel)
 	}
 	c.ReasoningEffort = o.reasoningEffort
-	if !flagChanged(cmd, "reasoning-effort") {
+	if !forNames && !flagChanged(cmd, "reasoning-effort") && !flagChanged(cmd, "openrouter-reasoning-enabled") && !flagChanged(cmd, "openrouter-reasoning-max-tokens") {
 		c.ReasoningEffort = saved.ReasoningEffort
 	}
 	c.OpenRouterReasoningEnabled, err = parseOptionalBoolFlag(o.openRouterReasoningEnabled, "--openrouter-reasoning-enabled")
@@ -107,10 +107,7 @@ func resolveCloudSettings(cmd *cobra.Command, o *modeOptions, forNames bool, con
 	default:
 		return c, fmt.Errorf("invalid reasoning effort %q", c.ReasoningEffort)
 	}
-	if c.OpenRouterReasoningMaxTokens < 0 {
-		return c, fmt.Errorf("reasoning token budget cannot be negative")
-	}
-	return c, nil
+	return c, c.ValidateReasoning()
 }
 
 func authorize(c *pipeline.Config, o *modeOptions) error {
@@ -230,6 +227,36 @@ func flagModes(name string) string {
 }
 
 func checkFlags(cmd *cobra.Command, mode string) error {
+	// CLI values supplied explicitly must pass the same bounds as GUI entries.
+	for _, b := range []struct {
+		name     string
+		min, max int
+	}{
+		{"max-tokens", 1, 0}, {"concurrency", 1, pipeline.MaxConcurrency},
+		{"chunk-size", 1, pipeline.MaxChunkSize}, {"context-size", 0, pipeline.MaxContextSize},
+		{"min-chunk-size", 0, pipeline.MaxChunkSize}, {"max-chunk-size", 0, pipeline.MaxChunkSize},
+		{"translation-retry-attempts", 0, 2147483647}, {"llama-port", 1, 65535}, {"threads", 0, 0},
+		{"glossary-runs", 1, 0}, {"glossary-window-chunks", 1, 0}, {"runs", 1, 0}, {"window-chunks", 1, 0},
+	} {
+		if !flagChanged(cmd, b.name) {
+			continue
+		}
+		n, err := cmd.Flags().GetInt(b.name)
+		if err != nil {
+			return err
+		}
+		if b.max > 0 && (n < b.min || n > b.max) {
+			return fmt.Errorf("--%s must be between %d and %d", b.name, b.min, b.max)
+		}
+		if n < b.min {
+			return fmt.Errorf("--%s must be at least %d", b.name, b.min)
+		}
+	}
+	if flagChanged(cmd, "llama-load-timeout") {
+		if d, _ := cmd.Flags().GetDuration("llama-load-timeout"); d <= 0 {
+			return fmt.Errorf("--llama-load-timeout must be positive")
+		}
+	}
 	var err error
 	cmd.Flags().Visit(func(f *pflag.Flag) {
 		modes := flagModes(f.Name)
@@ -258,14 +285,14 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 		if err != nil {
 			return cfg, err
 		}
+		if flagChanged(cmd, "model") && o.modelName != p.Model && o.modelName != "openai/"+p.Model && o.modelName != "google/"+p.Model {
+			p.Effort = ""
+		}
 		saved.Mode = p.Provider
 		switch p.Provider {
 		case pipeline.ProviderOpenRouter:
 			saved.OpenRouter.Model = p.Model
 			saved.OpenRouter.ReasoningEffort = p.Effort
-			if flagChanged(cmd, "openrouter-reasoning-enabled") || flagChanged(cmd, "openrouter-reasoning-max-tokens") {
-				saved.OpenRouter.ReasoningEffort = ""
-			}
 		case pipeline.ProviderOpenAI:
 			saved.OpenAI.Model = p.Model
 			saved.OpenAI.ReasoningEffort = p.Effort

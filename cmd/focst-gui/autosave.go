@@ -80,6 +80,7 @@ func (c *settingCheck) TypedKey(key *fyne.KeyEvent) {
 // Validate related fields together. An unfinished edit never replaces the
 // last valid configuration or blocks unrelated settings from being saved.
 type autoFields struct {
+	scope   string
 	dirty   bool
 	message *widget.Label
 	save    func() error
@@ -123,9 +124,15 @@ func (g *autoFields) flush() bool {
 	return true
 }
 
-func (p *settingsPanel) flush() bool {
+func (p *settingsPanel) flush() bool { return p.flushFor("") }
+
+// A draft for a different service must not block an otherwise valid job.
+func (p *settingsPanel) flushFor(scope string) bool {
 	valid := true
 	for _, g := range p.groups {
+		if scope != "" && g.scope != "" && scope != g.scope {
+			continue
+		}
 		if !g.flush() {
 			valid = false
 		}

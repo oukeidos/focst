@@ -158,7 +158,7 @@ func TestNamesOpenAIModel(t *testing.T) {
 		payload := `{"status":"completed","output":[{"type":"web_search_call","status":"completed"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"characters\":[{\"ja\":\"花\",\"ko\":\"하나\"}]}"}]}]}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(payload))}, nil
 	})})()
-	mustCLI(t, "names", filepath.Join(dir, "names.json"), "--title", "Example", "--env-only")
+	mustCLI(t, "names", filepath.Join(dir, "names.json"), "--service", "openai", "--title", "Example", "--env-only")
 }
 
 func TestOpenRouterNamesModelSelection(t *testing.T) {
@@ -527,5 +527,54 @@ func TestTranslationLimitsAvailableInAllModes(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestOneOffReasoningAndNumericBounds(t *testing.T) {
+	isolateCLI(t)
+	mustCLI(t, "config", "set", "reasoning-effort", "high", "--mode", "openrouter")
+	for _, tc := range []struct {
+		args  string
+		valid bool
+	}{
+		{"--openrouter-reasoning-enabled=false", true},
+		{"--preset sol --openrouter-reasoning-max-tokens=1024", true},
+		{"--openrouter-reasoning-max-tokens=1024", true},
+		{"--preset sol --model vendor/custom", true},
+		{"--openrouter-reasoning-enabled=false --reasoning-effort=high", false},
+		{"--openrouter-reasoning-max-tokens=1024 --reasoning-effort=low", false},
+		{"--concurrency=21", false}, {"--concurrency=0", false}, {"--max-tokens=-7", false},
+		{"--chunk-size=201", false}, {"--context-size=21", false},
+	} {
+		cmd := newRootCmd()
+		var opts translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &opts)
+		if err := cmd.ParseFlags(strings.Fields(tc.args)); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+		if (err == nil) != tc.valid || err == nil && cfg.ReasoningEffort != "" {
+			t.Errorf("%s: effort=%q err=%v", tc.args, cfg.ReasoningEffort, err)
+		}
+	}
+}
+
+func TestNamesDefaultsAndSearchEvidence(t *testing.T) {
+	dir := isolateCLI(t)
+	if newNamesCmd().Flags().Lookup("service").DefValue != "openrouter" {
+		t.Fatal("incorrect default")
+	}
+	t.Setenv("OPENAI_API_KEY", "dummy")
+	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockAPITransport(func(r *http.Request) (*http.Response, error) {
+		if _, ok := r.Context().Deadline(); !ok {
+			t.Error("missing search deadline")
+		}
+		payload := `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"characters\":[{\"ja\":\"空\",\"ko\":\"소라\"}]}"}]}]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload))}, nil
+	})})()
+	_, err := executeCommand(t, "names", filepath.Join(dir, "names.json"), "--service", "openai", "--title", "Example", "--env-only")
+	if err == nil || !strings.Contains(err.Error(), "search evidence") {
+		t.Fatal(err)
 	}
 }

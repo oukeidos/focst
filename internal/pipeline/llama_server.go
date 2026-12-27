@@ -3,6 +3,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/logger"
@@ -16,7 +17,11 @@ func ensureLlamaServer(ctx context.Context, cfg Config, baseURL, model string) (
 	if manager == nil {
 		manager = llamaserver.NewManager()
 	}
+	start := time.Now()
 	server, cleanup, err := manager.Ensure(ctx, launch)
+	if cfg.serverPreparation != nil {
+		*cfg.serverPreparation = time.Since(start)
+	}
 	if err != nil {
 		return llamaserver.ManagedServer{}, nil, fmt.Errorf("local LLM is not ready: %w", err)
 	}

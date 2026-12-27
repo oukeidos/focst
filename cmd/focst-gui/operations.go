@@ -135,7 +135,11 @@ func (a *focstApp) startTranslation(input string) {
 		a.display(state)
 		return
 	}
-	if p := a.panel; p != nil && !p.flush() {
+	scope := "cloud"
+	if a.config.Selection.Local {
+		scope = "local"
+	}
+	if p := a.panel; p != nil && !p.flushFor(scope) {
 		p.window.RequestFocus()
 		dialog.ShowInformation("Invalid settings", "Correct the highlighted settings or close Settings to use the last saved values.", p.window)
 		return
@@ -198,6 +202,28 @@ func (a *focstApp) startRepair(path string) {
 			extra += "\nPrevious   " + log.RequestSettings.LocalProfile
 		}
 	}
+	plan, err := recovery.PlanOutput(path, log, false)
+	if err != nil {
+		dialog.ShowError(err, a.window)
+		return
+	}
+	if plan.ReuseHash != "" {
+		extra += "\nThe partial file has changed or lacks a checksum.\nReuse completed cues from " + filepath.Base(plan.Source) + "?"
+		cfg.ReuseOutputHash = plan.ReuseHash
+	}
+	if plan.Destination != recovery.ResolveOutputPath(path, log.OutputPath) {
+		extra += "\nSave separately as " + filepath.Base(plan.Destination)
+	}
+	if log.ResidueScripts != "" {
+		extra += "\nResidue checks may send additional requests."
+		for _, name := range []string{log.ResidueCandidates, log.ResidueReport} {
+			if name != "" {
+				if dest, e := recovery.ArtifactOutput(path, name); e == nil {
+					extra += "\n" + dest
+				}
+			}
+		}
+	}
 	cfg.LogPath = path
 	cfg.RecoveryHash = hash
 	cfg.Model = log.Model
@@ -240,9 +266,6 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			if a.job != j || a.state != StateProcessing || a.closing {
 				return
 			}
-			if j.total == 0 && j.provider == pipeline.ProviderLocal {
-				j.load = time.Since(j.started)
-			}
 			j.observe(p)
 			a.drawProgress()
 		})
@@ -259,24 +282,24 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 		if log != nil {
 			r, e := pipeline.RunRepair(ctx, cfg)
 			err = e
-			result.Usage = r.Usage
-			if err == nil {
-				result.Status = pipeline.TranslationStatusSuccess
-			} else {
+			result = pipeline.TranslationResult{Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
+			if err != nil {
 				result.RecoveryLogPath = cfg.LogPath
-				result.Status = pipeline.TranslationStatusPartialSuccess
 			}
 		} else {
 			result, err = pipeline.RunTranslation(ctx, cfg)
 		}
 		canceled := ctx.Err() != nil
-		elapsed := time.Since(j.started)
+
 		a.safeDo("translation.finished", func() {
 			if a.job != j || a.closing {
 				return
 			}
-			j.elapsed = elapsed
+			j.elapsed, j.load = result.Timing.Elapsed, result.Timing.ServerPreparation
 			j.usage = result.Usage
+			if result.TotalChunks > 0 {
+				j.total = result.TotalChunks
+			}
 			j.log = result.RecoveryLogPath
 			if result.OutputPath != "" {
 				j.output = result.OutputPath
@@ -284,8 +307,12 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			state := stateForTranslationResult(result)
 			if err != nil {
 				j.problem = err.Error()
-				logger.Error("Job failed", "error", err)
-				state = StateFailure
+				if state != StatePartialSuccess {
+					logger.Error("Job failed", "error", err)
+					state = StateFailure
+				} else {
+					logger.Warn("Partial translation", "remaining", result.FailedChunks, "error", err)
+				}
 			}
 			if canceled && state != StateSuccess {
 				state = StateCanceled

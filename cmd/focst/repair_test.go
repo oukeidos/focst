@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/translation"
@@ -57,7 +56,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			return pipeline.RepairResult{}, errors.New("invalid recovery log")
 		}
 		statsCalls := 0
-		printRepairStatsFunc = func(_ *translation.UsageMetadata, _ time.Duration, _ string) {
+		printRepairStatsFunc = func(_ string, _ translation.UsageMetadata, _ translation.Timing, _ string) {
 			statsCalls++
 		}
 
@@ -78,7 +77,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			}, errors.New("repair failed after api calls")
 		}
 		statsCalls := 0
-		printRepairStatsFunc = func(_ *translation.UsageMetadata, _ time.Duration, _ string) {
+		printRepairStatsFunc = func(_ string, _ translation.UsageMetadata, _ translation.Timing, _ string) {
 			statsCalls++
 		}
 
@@ -96,7 +95,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			return pipeline.RepairResult{}, nil
 		}
 		statsCalls := 0
-		printRepairStatsFunc = func(_ *translation.UsageMetadata, _ time.Duration, _ string) {
+		printRepairStatsFunc = func(_ string, _ translation.UsageMetadata, _ translation.Timing, _ string) {
 			statsCalls++
 		}
 
