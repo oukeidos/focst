@@ -141,6 +141,10 @@ func (a *focstApp) startTranslation(input string) {
 	}
 	if p := a.panel; p != nil && !p.flushFor(scope) {
 		p.window.RequestFocus()
+		if p.languageIncomplete {
+			p.selectPage("Languages")
+			return
+		}
 		dialog.ShowInformation("Invalid settings", "Correct the highlighted settings or close Settings to use the last saved values.", p.window)
 		return
 	}

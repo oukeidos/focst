@@ -1,8 +1,6 @@
 package main
 
 import (
-	"cmp"
-	"fmt"
 	"image/color"
 	"path/filepath"
 	"strings"
@@ -14,8 +12,6 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
-
-	"github.com/oukeidos/focst/internal/language"
 )
 
 func stack(gap float32, items ...fyne.CanvasObject) *fyne.Container {
@@ -116,6 +112,7 @@ func segments(values []string, initial string, onChange func(string)) *switcher 
 type settingsPanel struct {
 	window                                       fyne.Window
 	namesDirty                                   bool
+	languageIncomplete                           bool
 	content                                      *fyne.Container
 	pages                                        map[string]fyne.CanvasObject
 	nav                                          *switcher
@@ -239,63 +236,4 @@ func (a *focstApp) closeSettings(p *settingsPanel) {
 			closeWindow()
 		}
 	}, p.window)
-}
-
-func (a *focstApp) languageTab(p *settingsPanel) fyne.CanvasObject {
-	c := &a.config
-	var choices []string
-	ids := map[string]string{}
-	for _, l := range language.GetSupportedLanguages() {
-		choices = append(choices, l.Name)
-		ids[l.Name] = l.Code
-	}
-	var src, dst *widget.Button
-	profile := widget.NewLabel("")
-	refresh := func() {
-		s := language.ByCode(c.SourceLang)
-		t := language.ByCode(c.TargetLang)
-		src.SetText(cmp.Or(s.Name, c.SourceLang))
-		dst.SetText(cmp.Or(t.Name, c.TargetLang))
-		if _, _, err := language.Pair(c.SourceLang, c.TargetLang); err != nil {
-			profile.SetText(err.Error())
-			p.updateLayout()
-			return
-		}
-		profile.SetText(fmt.Sprintf("%s   ·   %d characters per line   ·   %d characters per second", t.Name, t.DefaultCPL, t.DefaultCPS))
-		p.updateLayout()
-	}
-	changePair := func(source, target string) {
-		if c.SourceLang == source && c.TargetLang == target {
-			return
-		}
-		if p.namesDirty || a.extracting {
-			dialog.ShowInformation("Names", "Finish extraction and save or revert dictionary edits before changing languages.", p.window)
-			return
-		}
-		c.SourceLang, c.TargetLang = source, target
-		c.NamesMapping = map[string]string{}
-		c.LastDict = emptyDictionaryName
-		a.saveConfig()
-		refresh()
-		p.updateNames()
-	}
-	swap := func() { changePair(c.TargetLang, c.SourceLang) }
-	src = newSearchableSelect(p.window, "Source language", choices, func(s string) {
-		if ids[s] == c.TargetLang {
-			swap()
-			return
-		}
-		changePair(ids[s], c.TargetLang)
-	})
-	dst = newSearchableSelect(p.window, "Target language", choices, func(s string) {
-		if ids[s] == c.SourceLang {
-			swap()
-			return
-		}
-		changePair(c.SourceLang, ids[s])
-	})
-	refresh()
-	change := widget.NewButtonWithIcon("Swap languages", pageIcon("Swap"), swap)
-	body := stack(14, columns(labeled("Source", src), labeled("Target", dst)), container.NewCenter(change), widget.NewSeparator(), labeled("Target defaults", profile), caption("Line length guidance is optional in Translation. Timing correction follows the reading speed when postprocessing is enabled."))
-	return page("Languages", nil, container.NewVScroll(body), nil)
 }

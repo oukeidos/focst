@@ -145,9 +145,15 @@ their own save actions. Changes do not alter a running job.
 - Choose **Save as…** to copy the current cloud or local settings into a named preset. Each cloud preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Deleting the active cloud preset selects Sol High.
 - For local translation, choose **Local → Preset → New preset…** and enter a name. Choose **Managed llama.cpp** and select a template and GGUF files, or choose **External server** and enter the URL and model ID. **Create** activates the preset. Set the executable under **Server options** if llama-server is outside your PATH.
 - Deleting a local preset removes only its settings. FoCST selects the first remaining local preset by name. If none remain, it stays in Local mode and asks you to select or create a preset. See [Local server](#local-server).
-- Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. Changing the language pair clears the active dictionary without deleting its file.
+- Click the language pair to change the source and target. The default is Japanese → Korean.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
 - The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
+
+### Languages
+
+Open **Settings → Languages** and select **Source** or **Target**. Browse a language group to see its variants, or search across all choices by English name, native name, code or alias. For example, try `日本語`, `Português` or `pt_BR`. Press Enter for an exact code or name, or when only one result remains. Native names stay searchable even if your fonts cannot display them.
+
+Use **Swap languages** or select the language on the other side to reverse the pair. If the new target is ambiguous, choose a specific variant. For example, after swapping English → English (United Kingdom), choose English (United States) as the new target. FoCST keeps your previous pair and dictionary until the selection is valid. Changing to a different valid pair clears the active dictionary and keeps its file.
 
 ### Appearance
 

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Redesigned the GUI language pickers with grouped variants, native name and code search, and guidance for conversions. Incomplete swaps keep the last saved language pair and dictionary.
+
 - Expanded the shared language list from 110 to 126 choices. The CLI accepts codes or full English names, supports regional and language variety conversions, and checks language pairs before starting a job. Existing `iw` and `zh` inputs still work.
 
 - Fixed a visible square behind the main window’s plus sign and progress ring in the GUI.

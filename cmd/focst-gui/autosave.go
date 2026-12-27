@@ -128,7 +128,7 @@ func (p *settingsPanel) flush() bool { return p.flushFor("") }
 
 // A draft for a different service must not block an otherwise valid job.
 func (p *settingsPanel) flushFor(scope string) bool {
-	valid := true
+	valid := !p.languageIncomplete
 	for _, g := range p.groups {
 		if scope != "" && g.scope != "" && scope != g.scope {
 			continue

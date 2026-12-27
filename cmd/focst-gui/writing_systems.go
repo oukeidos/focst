@@ -126,7 +126,7 @@ func matchingScripts(query string, catalog []residue.Script) []string {
 }
 
 func chooseScripts(w fyne.Window, initial []string, changed func([]string)) {
-	samples := writingSystemSamples()
+	samples := pickerLabels().scripts
 	var catalog []residue.Script
 	for _, name := range residue.SupportedScripts() {
 		catalog = append(catalog, residue.Script{Name: name, Table: unicode.Scripts[name]})

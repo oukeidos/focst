@@ -89,22 +89,13 @@ func (a *focstApp) loadConfig() {
 		prefs.SetInt("ExtractionMaxTokens", a.config.ExtractionMaxTokens)
 	}
 
-	if a.config.LastDict != "" && a.config.LastDict != "None (Empty)" {
-		home, _ := os.UserHomeDir()
-		path := filepath.Join(home, ".focst", "names", a.config.LastDict+".json")
-		sourceCode, targetCode := a.getDictionaryMeta(a.config.LastDict)
-		if sourceCode == "" {
-			sourceCode = a.config.SourceLang
-		}
-		if targetCode == "" {
-			targetCode = a.config.TargetLang
-		}
-		if !language.SameCode(sourceCode, a.config.SourceLang) || !language.SameCode(targetCode, a.config.TargetLang) {
+	if a.config.LastDict != "" && a.config.LastDict != emptyDictionaryName {
+		mapping, err := a.loadDictionary(a.config.LastDict)
+		if err != nil {
+			logger.Warn("Dictionary not activated", "detail", err)
 			a.config.LastDict = emptyDictionaryName
-		} else if mapping, err := names.LoadMappingFile(path, sourceCode, targetCode); err == nil {
-			a.config.NamesMapping = mapping
 		} else {
-			logger.Error("Failed to load dictionary", "path", path, "source", sourceCode, "target", targetCode, "error", err)
+			a.config.NamesMapping = mapping
 		}
 	}
 

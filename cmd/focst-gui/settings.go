@@ -83,8 +83,14 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	p.updateLayout = func() {
 		editing = true
 		defer func() { editing = false }()
-		t := language.ByCode(a.config.TargetLang)
+		t, ok := language.GetLanguage(a.config.TargetLang)
 		index := cpl.SelectedIndex()
+		if !ok {
+			cpl.SetOptions([]string{"Off", "On"})
+			cpl.SetSelectedIndex(index)
+			help.SetText("Choose a target language to see the line limit.")
+			return
+		}
 		cpl.SetOptions([]string{"Off", fmt.Sprintf("%d · %s", t.DefaultCPL, t.Name)})
 		cpl.SetSelectedIndex(index)
 		help.SetText(fmt.Sprintf("%s · %d characters per line when enabled. Prompt guidance only.", t.Name, t.DefaultCPL))

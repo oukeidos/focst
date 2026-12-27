@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -112,7 +111,7 @@ func (a *focstApp) appearanceTab(p *settingsPanel) fyne.CanvasObject {
 	model, pair := bold(""), widget.NewLabel("")
 	p.refreshAppearance = func() {
 		model.SetText(a.routeLabel())
-		pair.SetText(strings.ToUpper(a.config.SourceLang + "  →  " + a.config.TargetLang))
+		pair.SetText(a.config.pairLabel())
 	}
 	preview := container.NewCenter(stack(6, model, container.NewCenter(pair)))
 	body := stack(16, labeled("Theme", modes.box), widget.NewSeparator(), labeled("UI scale", scale),

@@ -59,7 +59,7 @@ func (a *focstApp) getDictionaryMeta(name string) (string, string) {
 	if prefs == nil || name == "" || name == emptyDictionaryName {
 		return "", ""
 	}
-	return prefs.String(dictMetaSourceKey(name)), prefs.String(dictMetaTargetKey(name))
+	return language.CanonicalCode(prefs.String(dictMetaSourceKey(name))), language.CanonicalCode(prefs.String(dictMetaTargetKey(name)))
 }
 
 func (a *focstApp) clearDictionaryMeta(name string) {
@@ -145,6 +145,9 @@ func (a *focstApp) loadDictionary(name string) (map[string]string, error) {
 	}
 	if targetCode == "" {
 		targetCode = a.config.TargetLang
+	}
+	if !language.SameCode(sourceCode, a.config.SourceLang) || !language.SameCode(targetCode, a.config.TargetLang) {
+		return nil, fmt.Errorf("dictionary %q uses %s → %s. Change the language pair to use it.", name, sourceCode, targetCode)
 	}
 	mapping, err := names.LoadMappingFile(path, sourceCode, targetCode)
 	if err != nil {

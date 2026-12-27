@@ -10,10 +10,8 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
-	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/storage"
-	"fyne.io/fyne/v2/widget"
 
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/logger"
@@ -96,54 +94,6 @@ func (a *focstApp) cancelActive(reason string) {
 		logger.Warn("Cancellation requested", "reason", reason)
 		cancel()
 	}
-}
-
-// newSearchableSelect creates a button that opens a searchable dialog for selection
-func newSearchableSelect(w fyne.Window, title string, options []string, onSelected func(string)) *widget.Button {
-	selectedLabel := "Select..."
-	btn := widget.NewButton(selectedLabel, nil)
-
-	btn.OnTapped = func() {
-		searchEntry := widget.NewEntry()
-		searchEntry.SetPlaceHolder("Search...")
-
-		listItems := options
-		list := widget.NewList(
-			func() int { return len(listItems) },
-			func() fyne.CanvasObject { return widget.NewLabel("") },
-			func(id widget.ListItemID, obj fyne.CanvasObject) {
-				obj.(*widget.Label).SetText(listItems[id])
-			},
-		)
-
-		var d dialog.Dialog
-		list.OnSelected = func(id widget.ListItemID) {
-			onSelected(listItems[id])
-
-			d.Hide()
-		}
-
-		searchEntry.OnChanged = func(s string) {
-			s = strings.ToLower(s)
-			listItems = nil
-			for _, opt := range options {
-				if strings.Contains(strings.ToLower(opt), s) {
-					listItems = append(listItems, opt)
-				}
-			}
-			list.Refresh()
-		}
-
-		content := container.NewBorder(searchEntry, nil, nil, nil, container.NewStack(list))
-		d = dialog.NewCustom(title, "Cancel", content, w)
-		d.Resize(fyne.NewSize(400, 500))
-		d.Show()
-
-		// Auto-focus search entry
-		w.Canvas().Focus(searchEntry)
-	}
-
-	return btn
 }
 
 func (a *focstApp) handleDropped(uri fyne.URI) {

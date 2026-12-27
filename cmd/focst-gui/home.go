@@ -144,7 +144,7 @@ func (a *focstApp) refreshIdle() {
 	}
 	h := a.home
 	h.model.SetText(a.routeLabel() + "  ▾")
-	h.action.SetText(strings.ToUpper(a.config.SourceLang + "   →   " + a.config.TargetLang))
+	h.action.SetText(a.config.pairLabel())
 	defer h.body.Refresh()
 	h.name.Hide()
 	h.info.Hide()

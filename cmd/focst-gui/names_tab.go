@@ -115,6 +115,10 @@ func (a *focstApp) extractionEditor(p *settingsPanel, review func(map[string]str
 			dialog.ShowError(fmt.Errorf("enter a title"), w)
 			return
 		}
+		if p.languageIncomplete {
+			p.selectPage("Languages")
+			return
+		}
 		if _, _, err := language.Pair(c.SourceLang, c.TargetLang); err != nil {
 			dialog.ShowError(err, p.window)
 			return
