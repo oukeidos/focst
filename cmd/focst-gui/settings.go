@@ -319,12 +319,10 @@ var localServerModes = []string{"Managed llama.cpp", "External server"}
 
 func newLocalPreset(w fyne.Window, name *widget.Entry, save func(string, llamaserver.Profile)) {
 	mode := options(localServerModes, localServerModes[0])
-	template := options([]string{"Default", llamaserver.GemmaProfile}, "Default")
 	model, draft := field(""), field("")
 	url, alias := field(llamaserver.DefaultProfile().Launch.BaseURL), field("")
 	alias.SetPlaceHolder("Model ID advertised by the server")
-	mtp := labeled("MTP draft GGUF", fileField(w, draft))
-	managed := stack(6, labeled("Template", template), labeled("GGUF model", fileField(w, model)), mtp)
+	managed := stack(6, labeled("GGUF model", fileField(w, model)), labeled("MTP draft GGUF (optional)", fileField(w, draft)))
 	external := stack(6, labeled("Server URL", url), labeled("Model ID", alias))
 	message := caption("")
 	message.Importance = widget.DangerImportance
@@ -339,22 +337,15 @@ func newLocalPreset(w fyne.Window, name *widget.Entry, save func(string, llamase
 			managed.Hide()
 			external.Show()
 		}
-		if template.SelectedIndex() == 1 {
-			mtp.Show()
-		} else {
-			mtp.Hide()
-		}
 		d.Resize(fyne.NewSize(460, d.MinSize().Height))
 	}
-	mode.OnChanged, template.OnChanged = update, update
+	mode.OnChanged = update
 	create := widget.NewButton("Create", func() {
 		p := llamaserver.DefaultProfile()
 		if mode.SelectedIndex() == 0 {
-			if template.SelectedIndex() == 1 {
-				p = llamaserver.Gemma31B()
-				p.Launch.MTPPath = strings.TrimSpace(draft.Text)
-			}
 			p.Launch.ModelPath = strings.TrimSpace(model.Text)
+			p.Launch.MTPPath = strings.TrimSpace(draft.Text)
+			p.Launch.MTP = p.Launch.MTPPath != ""
 		} else {
 			p.Launch.Mode = llamaserver.ModeExternal
 			p.Launch.BaseURL = strings.TrimSpace(url.Text)

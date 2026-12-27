@@ -17,7 +17,7 @@ func TestLocalPresetUpdates(t *testing.T) {
 	if err := store.Change("", "First", p); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"", "  ", "First", "first", "x\ny", "gemma-31b"} {
+	for _, name := range []string{"", "  ", "First", "first", "x\ny"} {
 		if err := store.Change("", name, p); err == nil {
 			t.Fatalf("accepted %q", name)
 		}

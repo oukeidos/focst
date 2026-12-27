@@ -278,11 +278,7 @@ func (a *focstApp) display(state AppState) {
 	defer h.body.Refresh()
 	h.name.Show()
 	h.info.Show()
-	label := shorten(j.model, 21)
-	if j.provider == pipeline.ProviderLocal && j.model == llamaserver.Gemma31B().Launch.ModelAlias {
-		label = "Gemma 4 31B"
-	}
-	h.model.SetText(label + " · " + providerName(j.provider))
+	h.model.SetText(shorten(j.model, 21) + " · " + providerName(j.provider))
 	if state == StateProcessing {
 		a.drawProgress()
 		h.anim = fyne.NewAnimation(orbitPeriod, func(frac float32) {

@@ -1,557 +1,352 @@
-# FoCST
+# FoCST — AI subtitle translator for Windows and Linux
 
-FoCST translates subtitles in a desktop GUI or from the command line.
-Both default to OpenRouter on a fresh installation. You can also use Google
-Gemini, OpenAI directly, or a local llama.cpp server.
-All modes preserve segment IDs, share subtitle processing and support retrying failed chunks.
+Translate **SRT, WebVTT, ASS, SSA, TTML and STL** subtitles in an open-source desktop app or from the command line. Use **OpenRouter**, the **OpenAI API** or the **Google Gemini API** for cloud translation. For offline subtitle translation, run a **local LLM with llama.cpp**.
 
-New users: read Disclaimer, then Quick Start (GUI), then Setup, then Using the GUI.
+FoCST sends neighboring dialogue for context and checks the subtitle IDs in each response. Review a glossary before translating, give the model instructions about how characters speak, and resume a long job where you left off. The language picker offers **126 choices**, including regional and script variants.
 
-## Disclaimer (Read First)
+[Download FoCST](https://github.com/oukeidos/focst/releases) · [Installation](#install) · [Quick start](#translate-your-first-subtitle-file) · [Detailed guide](#detailed-guide)
 
-- The software is provided "as-is" with no warranty or liability; it is not affiliated with Google, OpenAI, or other providers.
-- Third-party APIs (Gemini, OpenAI, OpenRouter) apply their own terms, pricing, rate limits, and data policies; you are responsible for keys and costs.
-- You are responsible for rights, licenses, and platform compliance for any subtitle content you translate or distribute.
-- Subtitles and inputs may be sent to external APIs; local logs and recovery files may be created; keys can be stored in your OS keychain.
-- Translations can be wrong or incomplete; you must review results before use or release.
-- See [DISCLAIMER.md](DISCLAIMER.md) for the full text.
+![FoCST desktop subtitle translator showing an SRT translation in progress beside OpenRouter model and subtitle layout settings](docs/images/focst-subtitle-translator.png)
 
-## Quick Start (GUI first)
+## Install
 
-1. Download and install the latest build from GitHub Releases.
-2. Open **Settings → Translation** to choose a provider and model. Cloud jobs ask for a key when needed. Local jobs need a configured server or GGUF preset.
-3. Drag and drop a subtitle file onto the window (or click the + icon) and check the output file.
+Choose a package from [GitHub Releases](https://github.com/oukeidos/focst/releases). The Windows installer includes both the desktop app and the CLI. Linux packages are separate.
 
-Notes:
-- If you save the key to the OS keychain, it is stored on this computer. Use caution on shared machines.
-- Default translation is Japanese -> Korean. Change it in the Settings window (gear icon).
+| Platform | Download | Installation |
+| --- | --- | --- |
+| Windows x64 | `FoCST_*_windows_amd64.exe` | Run the installer. Keep **Add to PATH** selected to use the CLI in a new terminal. |
+| Linux x86-64 · desktop | `FoCST_*_linux_amd64.AppImage` | Make the file executable with `chmod +x FoCST_*_linux_amd64.AppImage`, then open it. |
+| Linux x86-64 · CLI | `FoCST_*_linux_amd64_cli.tar.gz` | Extract the archive. Run `./focst --version` in the extracted folder or put `focst` on your `PATH`. |
 
-## Installation
+The [online guide](https://github.com/oukeidos/focst#readme) and screenshot reflect the `main` branch. If your release lacks a setting or command, check the README at its release tag or [build from source](#build-from-source).
 
-### Prebuilt Binaries (Recommended)
+## Translate your first subtitle file
 
-Prebuilt packages are intended to be published on GitHub Releases.
+Start with a subtitle file such as `episode.srt`. If you have only a video or audio track, extract or transcribe the subtitles first.
 
-- Windows (EXE)
-  - Installs per-user by default (for example, under your user profile).
-  - Expect Start Menu and desktop shortcuts.
-  - Windows SmartScreen may show a warning for unsigned or new binaries.
-- Linux (AppImage)
-  - Grant execute permission, then run the AppImage.
-  - Optional: integrate with your desktop using AppImageLauncher or similar tools.
-- Linux (CLI tar.gz)
-  - Includes the `focst` binary plus license/docs.
-  - Extract and run `./focst --version` to verify.
+> **Cloud privacy and cost** — Your provider receives subtitle text and may charge for requests. By default, FoCST sends the full preprocessed subtitle text in one extra request to build a glossary. To skip it, turn off **Advanced → Automatic glossary** or pass `--auto-glossary=false`.
 
-### Build from Source
+### Desktop app
 
-Requirements:
-- Go 1.25.6+ (see `go.mod`)
-- CGO enabled for the GUI (required by Fyne)
+1. Open **FoCST**. Click the language pair at the bottom to choose the source and target. The default is **Japanese → Korean**.
+2. Open **Settings → Translation**. Choose a cloud model or select **Local** and create a llama.cpp preset. A fresh installation uses OpenRouter.
+3. Drop one subtitle file onto the window or click **+**. For cloud translation, enter your provider's API key when prompted.
+4. Review the translated file next to the original. For example, `episode.srt` becomes `episode_ko.srt`. If that name is taken, the app adds a suffix.
 
-Build commands:
+### Command line
 
-```bash
-# CLI
-go build ./cmd/focst
+To translate Japanese subtitles into English with OpenRouter, run the following commands in the folder containing `episode.srt`. The first command saves a key in your OS keychain.
 
-# GUI (requires CGO and Fyne system dependencies)
-go build ./cmd/focst-gui
-```
-
-## Setup (API Keys and Providers)
-
-Choose a translation mode and configure only the services you use.
-
-| CLI mode | Setup | Default concurrency | Translation output |
-| --- | --- | ---: | --- |
-| `openrouter` (default) | OpenRouter API key | 7 | ID and translated text |
-| `openai` | OpenAI API key | 7 | ID and translated text |
-| `gemini` | Gemini API key | 7 | ID and translated text |
-| `local` | Running llama.cpp server or explicit launch settings | 1 | Text and an exact copy of the source per ID, checked for drift |
-
-Cloud modes share one prompt and response format. All modes send the original
-line breaks in each cue and its context. The prompt requests one line for short
-cues and up to two lines with natural breaks or speaker changes. FoCST keeps
-the model's line breaks, including any extra lines. Local translation also
-checks the copied source text against the input, including line breaks.
-
-The GUI and CLI remember their own selections. They share named cloud presets, local presets and
-OS keychain entries for each provider. When an older Google setup matches both
-the retired Custom slot and the unnamed cloud selection, FoCST resets that
-cloud selection to Sol High. Named cloud and local presets are preserved.
-
-Name extraction is a separate web search. **Names → Extract** lets you choose
-OpenRouter or OpenAI independently of translation. New GUI installations start
-with OpenRouter. Existing GUI translation settings retain OpenAI for names.
-The CLI defaults to OpenRouter. Use `names --service openai` for direct GPT-6.2 Sol.
-Both services require evidence of a completed search and have a ten-minute
-deadline. The default OpenRouter search model is `openai/gpt-6.2-sol`. Override
-the OpenRouter search model with `--model` or save it with
-`focst config set names-model MODEL_ID --mode openrouter`. This leaves the
-translation model unchanged. Applying an existing `--names` file requires no search.
-
-### GUI Setup (Recommended for beginners)
-
-- Choose **Settings → API keys** to save credentials in the OS keychain. You can also enter a key at the start of a cloud job. Leave **Save in keychain** unchecked to keep it in memory for that provider until the app closes.
-- GUI translation does not read API keys from the environment. An unavailable model or missing credential never triggers a switch to a different service.
-- Automatic name extraction needs a key for its selected provider. Applying a saved dictionary works offline.
-
-### CLI Setup (Advanced / Automation)
-
-Recommended: store keys in your OS keychain:
-
-```bash
-focst env setup --service gemini
-focst env setup --service openai
+```sh
 focst env setup --service openrouter
-focst env status --service gemini
+focst translate episode.srt episode_en.srt --source ja --target en --mode openrouter
 ```
 
-Key resolution order in the CLI:
-1. OS keychain (default)
-2. Environment variables if `--allow-env` is set
-3. Interactive prompt if running in a terminal
+For local translation with a GGUF model, put `llama-server` on your `PATH` and replace the model path below.
 
-Environment variables (optional):
-- `GEMINI_API_KEY`
-- `OPENAI_API_KEY`
-- `OPENROUTER_API_KEY`
-
-Options:
-- `--allow-env` allows reading the environment variables.
-- `--env-only` ignores keychain and requires the env vars.
-
-For OpenRouter, `--openrouter-env-file PATH` or `OPENROUTER_ENV_FILE` selects
-a private file containing `OPENROUTER_API_KEY=...` before keychain lookup.
-On Unix, set its permissions to `0600`. A missing or invalid selected file
-fails the command. Omit the file selection when using `--env-only`.
-
-Costs and rate limits are your responsibility; check your provider dashboard.
-
-## Using the GUI
-
-### Basic Translation Flow
-
-Settings save automatically. Selections and checkboxes take effect immediately.
-Press Enter or leave a number or model ID field to save a valid edit.
-Close Settings with **Esc** or the window close button to return to the main window.
-Invalid edits keep the last valid values. Dictionary and API key changes have
-their own save actions. Changes do not alter a running job.
-
-- Click the model name to choose a cloud or local preset. Use the gear to open **Settings → Translation**.
-- To create a cloud preset, choose **New preset…** in the **Preset** menu, enter a name, choose the provider and enter the **Model ID**. Select **Create** to activate it. New presets start with OpenRouter selected, model-default reasoning, 7 concurrent requests, 32,768 output tokens and the character limit off. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
-- Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. Editing a built-in preset directly leaves the original intact and shows **No preset**. Use **Save as…** to keep these changes in the quick menu. Changes apply to the next job.
-- Choose **Save as…** to copy the current cloud or local settings into a named preset. Each cloud preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Deleting the active cloud preset selects Sol High.
-- For local translation, choose **Local → Preset → New preset…** and enter a name. Choose **Managed llama.cpp** and select a template and GGUF files, or choose **External server** and enter the URL and model ID. **Create** activates the preset. Set the executable under **Server options** if llama-server is outside your PATH.
-- Deleting a local preset removes only its settings. FoCST selects the first remaining local preset by name. If none remain, it stays in Local mode and asks you to select or create a preset. See [Local server](#local-server).
-- Click the language pair to change the source and target. The default is Japanese → Korean.
-- Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
-- The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
-
-### Languages
-
-Open **Settings → Languages** and select **Source** or **Target**. Browse a language group to see its variants, or search across all choices by English name, native name, code or alias. For example, try `日本語`, `Português` or `pt_BR`. Press Enter for an exact code or name, or when only one result remains. Native names stay searchable even if your fonts cannot display them.
-
-Use **Swap languages** or select the language on the other side to reverse the pair. If the new target is ambiguous, choose a specific variant. For example, after swapping English → English (United Kingdom), choose English (United States) as the new target. FoCST keeps your previous pair and dictionary until the selection is valid. Changing to a different valid pair clears the active dictionary and keeps its file.
-
-### Translation instructions
-
-Open **Settings → Instructions** to describe the tone, character relationships or terminology for a translation. The editor starts empty, with **Use instructions** off and no built-in presets. Enter text and turn the switch on. The main window shows when instructions are active. Blank or whitespace-only text leaves the original prompt unchanged.
-
-Use **Save as…** to keep a named copy or **New preset…** to start with an empty editor. Edits save automatically. **Free text** returns to your separate unnamed draft. Deleting the selected preset turns instructions off. These settings are independent of the cloud or local model preset.
-
-Instructions apply to each translation chunk on all four routes. Name extraction, glossary generation and source text cleanup use separate prompts. Keep guidance concise to leave room for the response, particularly on local models. FoCST keeps the built-in cue and output rules. Conflicting guidance can still affect the result.
-
-The GUI stores the draft and presets in `instructions.json` in the FoCST user configuration directory. Cloud providers receive active instructions with every translation request. Recovery files store a copy of the applied text so resuming works even after a preset changes or the original text file is removed. Avoid including secrets.
-
-### Appearance
-
-Open **Settings → Appearance** to choose **System**, **Light** or **Dark**.
-**System** follows the appearance reported to Fyne by your desktop.
-**UI scale** defaults to **Auto**. Choose 70% to 150% in 10% steps to
-scale text, controls and windows together relative to your display scale.
-Auto restores the scaling settings FoCST inherited at launch. Changes take
-effect immediately and are saved for future launches of FoCST.
-
-### Stop and resume
-
-Use **Stop & save** during translation. Once saved, choose **Resume** or drop the recovery JSON to review the original provider, model and remaining chunks. **New translation** returns to the file picker screen and keeps the recovery file. Closing the main window also requests cancellation and waits for cleanup. Canceling before translation starts, a crash or a power loss may leave no recovery file.
-
-### Dictionary (Name Mapping)
-
-- Optional feature to improve name consistency.
-- Create, load, overwrite, or delete dictionaries in the GUI.
-- The GUI asks for confirmation before overwriting a dictionary file.
-- **Names → Extract** uses web search and medium reasoning. OpenAI uses `gpt-6.2-sol`. OpenRouter defaults to `openai/gpt-6.2-sol` and accepts custom models that support the required search and response format. Set the output budget here. Search can incur API charges.
-- Review extracted names in **Dictionary**. Choose **Use for session** to apply edits in memory, **Save as new** to create a dictionary or **Overwrite** to update a selected file.
-- Dictionaries are stored in `~/.focst/names/`.
-- On Windows, uninstalling FoCST does not delete these dictionary files.
-
-### Advanced Tab
-
-- Set the target chunk size (1–200 cues) and context on each side (0–20). Sentence-aware mode adjusts boundaries offline. Empty minimum and maximum fields use the target minus and plus 10, bounded to 1–200. Turn it off for fixed chunks.
-- **Max attempts per chunk** includes the first request. Leave it empty for 3 attempts or enter 1 to disable retries. **Request timeout** applies to each attempt in all four modes. Enter seconds or leave it empty (or zero) for no time limit.
-- Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab immediately.
-- **Source text cleanup** defaults to **Detect only** with **Automatic** writing systems. **Off** skips the check.
-- Choose **Custom…** to search by writing system name or paste characters from a subtitle. For example, `東京タワー` finds Han and Katakana. Check one or more rows to save immediately. **Done** closes the picker. An empty selection keeps the setting you had when you opened it.
-- Use **Add writing systems** to edit the list or **×** to remove one selection. Removing the last one returns to **Automatic**. Shared writing systems such as Han may also match text you want to keep.
-- **Detect and repair** sends one extra request per matching cue to the selected translation model. Each request includes neighboring cues. The local route uses the selected local server. Cloud requests can incur charges.
-- Click the cleanup counts on the completion screen to review changes. **Save cleanup report** also writes a Markdown report beside the subtitle with a `.cleanup.md` suffix. Reports contain source and translated text. Job details include cleanup time, token usage and cost within the run totals.
-
-### Output and Overwrite Policy
-
-- GUI output uses the target language suffix (for example `_ko`).
-- If a file already exists, a numeric or UUID suffix is added.
-- The GUI does not overwrite existing output by default.
-
-## Using the CLI
-
-Basic example:
-
-```bash
-focst input.srt output.srt
+```sh
+focst translate episode.srt episode_en.srt --source ja --target en --mode local --model-path ./model.gguf --model my-model
 ```
 
-### Upgrading and choosing a mode
+Run `focst list` for language codes and `focst translate --help` for all options. You can omit `translate` when passing input and output files directly.
 
-To keep using Gemini after upgrading, run `focst config set mode gemini`.
-Replace `focst-cloud`
-with `focst --mode openrouter` and `focst-local` with `focst --mode local`
-for direct translations. For subcommands, put the flag after the command.
-Re-register the OpenRouter key and save the preferences you want to carry
-over. FoCST leaves both older editions' settings and keychain records alone.
+## Detailed guide
 
-```bash
-focst translate input.srt output.srt --mode openrouter --model openai/gpt-6-luna --reasoning-effort high
-focst translate input.srt output.srt --mode openai --model gpt-6-luna --reasoning-effort high
-focst translate input.srt output.srt --mode gemini --model gemini-helium --thinking-level high
-focst input.srt output.srt --mode local --llama-base-url http://127.0.0.1:9931/v1
-focst config set model my-model-alias --mode local
-focst config set mode local
-focst config show
-focst input.srt output.srt --mode gemini
-focst config unset mode
+Expand a topic for GUI settings and CLI examples. Commands that translate the same file show alternative ways to run a job.
+
+<details>
+<summary><strong>Subtitle formats, output files and line breaks</strong></summary>
+
+FoCST reads and writes these formats. The desktop app keeps the input extension. In the CLI, choose the output format with the destination filename.
+
+| Subtitle format | Extension |
+| --- | --- |
+| SubRip | `.srt` |
+| WebVTT | `.vtt` |
+| Advanced SubStation Alpha and SubStation Alpha | `.ass`, `.ssa` |
+| Timed Text Markup Language | `.ttml` |
+| EBU STL | `.stl` |
+
+```sh
+focst translate episode.vtt episode_en.srt --source ja --target en
 ```
 
-An explicit mode overrides the saved mode for one command. Without either
-setting, FoCST uses OpenRouter. Each mode has its own model preference.
-The default model for OpenRouter and direct OpenAI is GPT-6.2 Sol.
-Sol and GPT-6 Luna use high reasoning for translation unless you select
-another effort, explicitly omit it with `--reasoning-effort=`, or configure
-OpenRouter reasoning controls. Use `--mode openai` for the Responses API.
-The same precedence applies to `--model`. An invalid mode or a failed request
-never switches services. CLI preferences live in `focst/cli.json` under the
-OS user configuration directory. Run `focst config set --help` for available keys.
+A **cue** is one timed subtitle, which can contain several lines. FoCST rebuilds the output from text and timestamps. Check styling, positioning and metadata after export, especially for ASS and SSA. Keep your original file.
 
-### Translation presets and custom models
+FoCST sends source line breaks to the model. It asks for one line for short cues and up to two lines with natural breaks or speaker changes. It keeps extra lines if the model returns them. For cloud models, **Translation → Characters per line** or `--prompt-cpl` adds the target language's line limit to the prompt. This option is off by default. FoCST never cuts text to fit the limit.
 
-| CLI shortcut | Model | Default service | Reasoning | Concurrent requests | Output tokens |
-| --- | --- | --- | --- | ---: | ---: |
-| `--preset sol` | GPT-6.2 Sol | OpenRouter | high | 7 | 32,768 |
-| `--preset luna` | GPT-6 Luna | OpenRouter | high | 7 | 32,768 |
-| `--preset helium` | Gemini Helium | Google | high | 7 | 32,768 |
+The CLI prompts before overwriting an existing output. Use `--yes` only if you intend to replace it. The input and output must be different files.
 
-Use `--preset "My preset"` to load a cloud preset saved in the GUI. Use its exact
-name and omit `--mode` or specify the same provider. FoCST stores these settings
-in `focst/cloud-presets.json` under the OS user configuration directory. API
-keys stay separate. CLI overrides apply only to the current run.
+</details>
 
-Explicit options override preset values. Presets override saved mode and model
-preferences for the invocation. Use `--model` to supply any supported ID
-or `focst config set model MODEL_ID --mode MODE` to save it for that mode.
+<details>
+<summary><strong>Languages, regional variants and script conversion</strong></summary>
 
-```bash
-focst translate input.srt out.srt --preset luna --mode openai
-focst input.srt out.srt --mode openrouter --model deepseek/deepseek-v4.1-flash-1214 --reasoning-effort none
+In **Settings → Languages**, search by English name, native name or code. The target panel shows reading speed and line length guidelines. Changing the language pair clears the active name dictionary and leaves its file intact.
+
+The CLI accepts codes and full English names. Codes ignore case. `pt_BR` means `pt-BR`, `iw` maps to `he` and `zh` maps to `zh-Hans`.
+
+```sh
+focst list
+focst translate episode.srt episode_ko.srt --source Japanese --target Korean
+focst translate us.srt uk.srt --source en-US --target en-GB
+focst translate brazil.srt portugal.srt --source pt-BR --target pt-PT
+focst translate simplified.srt traditional.srt --source zh-Hans --target zh-Hant
 ```
 
-An explicit OpenRouter reasoning switch, effort or token budget replaces the
-saved reasoning settings, including when resuming. Conflicting switches and
-simultaneous effort and token budgets are rejected. In the GUI, editing a
-preset model ID clears its inherited reasoning level. An explicitly selected
-level is retained when supported by the new provider.
+For a regional adaptation, pick a specific target such as `pt-PT`. FoCST rejects identical choices, including two aliases for the same language. Adaptation requests ask the model to leave correct passages alone and retain the original timings. Simplified and Traditional Chinese conversions use the standard translation rules.
 
-### Gemini thinking level
+</details>
 
-Choose **Translation → Cloud → Google → Reasoning** in the GUI or use `--thinking-level` in the CLI.
-FoCST omits temperature and uses the model's default thinking level unless you
-select one. The GUI lists the [levels supported by the selected model](https://aistudio.google.com/docs/thinking).
-For example, `gemini-helium` accepts `minimal`, `low`, `medium`, `high` and `xhigh`.
+<details>
+<summary><strong>Cloud models, presets and reasoning levels</strong></summary>
 
-```bash
-focst translate input.srt output.srt --mode gemini --model gemini-helium --thinking-level low
-focst config set thinking-level medium --mode gemini
-focst config unset thinking-level --mode gemini
+Click the model name in the main window to switch presets. In **Settings → Translation → Cloud**, choose **New preset…** to enter a provider and any model ID that supports the required output format.
+
+| Built-in preset | CLI shortcut | Default route | Reasoning |
+| --- | --- | --- | --- |
+| GPT-6.2 Sol | `--preset sol` | OpenRouter | High |
+| GPT-6 Luna | `--preset luna` | OpenRouter | High |
+| Gemini Helium | `--preset helium` | Google Gemini | High |
+
+The cloud presets start with 7 concurrent requests and a 32,768-token output budget per request. For direct OpenAI access, combine `--preset sol` or `--preset luna` with `--mode openai`. Direct OpenAI translation uses the Responses API.
+
+```sh
+focst translate in.srt out.srt --preset luna
+focst translate in.srt out.srt --preset sol --mode openai
+focst translate in.srt out.srt --mode gemini --model gemini-helium --thinking-level high
+focst translate in.srt out.srt --mode openrouter --model openai/gpt-6-luna --reasoning-effort high
 ```
 
-Use `--thinking-level=` to ignore a saved preference for one run.
-Repair reuses the original session's level unless you override it on the command line.
+**Model default** omits the reasoning setting. **None** explicitly requests no reasoning on models that support it. For a single run, `--thinking-level=` clears the saved Gemini setting and `--reasoning-effort=` clears the saved OpenAI or OpenRouter effort. Gemini uses the model's default temperature. OpenRouter also accepts `--openrouter-reasoning-enabled` and `--openrouter-reasoning-max-tokens`. Choose either an effort or a token budget.
 
-### Local server
+**Save as…** copies a preset. Edits to a named preset save automatically. Editing a built-in preset leaves the original intact. Use `--preset "My cloud preset"` to load a saved preset by its exact name. Explicit CLI options override preset values for that run. A failed request never switches providers automatically.
 
-Local mode starts llama.cpp by default. Select a GGUF file and a server
-executable, or put `llama-server` on PATH. The default address is
-`http://127.0.0.1:9931/v1`. Use `--llama-server-mode external` or specify
-`--llama-base-url` to connect to an existing trusted server. Match its
-alias with `--model`. The server receives subtitle text and dictionary
-entries. Local translation uses no cloud credentials.
+</details>
 
-```bash
-focst input.srt output.srt --mode local --model-path /path/to/model.gguf --model my-model-alias
-focst input.srt output.srt --local-preset "My saved preset"
-focst input.srt output.srt --local-preset gemma-31b \
-  --model-path /path/to/model.gguf --mtp-path /path/to/mtp.gguf
+<details>
+<summary><strong>Offline subtitle translation with llama.cpp and GGUF models</strong></summary>
+
+For local inference, supply a compatible GGUF model and llama.cpp, or connect to a server you trust. Local translation needs no cloud key. To keep subtitle text on your computer, run the server on the same computer and skip optional web-based name extraction.
+
+**Managed server.** In **Translation → Local → Preset → New preset…**, choose **Managed llama.cpp** and select the model file. To enable multi-token prediction (MTP), also select a compatible draft GGUF. Set the executable in **Server options** if `llama-server` is outside `PATH`. The default server uses `127.0.0.1:9931`, one slot, a 16,384-token context and an 8,192-token output limit.
+
+**Existing server.** Choose **External server**, enter its URL ending in `/v1` and match the model ID to the server alias.
+
+```sh
+focst translate in.srt out.srt --local-preset "My local preset"
+focst translate in.srt out.srt --mode local --llama-base-url http://127.0.0.1:8080/v1 --model my-model
 ```
 
-FoCST stores local presets in `focst/local-profiles.json` under the OS user
-configuration directory. Both `--local-preset` and the older `--local-profile`
-read the same presets. Local and cloud preset names are independent.
-Treat presets as trusted local settings. They can run executables and contain
-plain-text arguments. Keep secrets out of those arguments.
+FoCST’s local translation workflow was tested with Gemma 4 26B and Gemma 4 31B, both with MTP enabled.
 
-A new managed preset uses a 16,384-token context, 8,192 output tokens and one
-slot. The optional Gemma 4 31B template (`gemma-31b` in the CLI) uses a 10,240
-context, 7,040 output tokens, Q8_0 KV caches, MTP, Flash Attention and reasoning
-off. Supply both compatible GGUF files. This template requires all layers of
-both models on the GPU. If llama.cpp reports partial offload or omits layer
-counts, FoCST stops before translating. Its verbose server log can contain
-subtitle text. Leave enough room in each slot for the prompt and output.
+Local models return the source text alongside each translation. FoCST checks the copy, including line breaks, to catch cue mismatches. Allow space for that copy, the input and the response in each context slot. `--ctx-size` sets the server context in tokens. `--context-size` sets the number of neighboring subtitle cues.
 
-Changing a preset leaves the running server untouched. If the editor shows
-**Running · Restart required**, the next translation or **Start server** applies
-the new launch settings. Renaming a preset alone keeps the model loaded.
-If you rename a preset, update any CLI commands that use its old name.
+FoCST normally stops a server it started after the job. Choose **Keep loaded until FoCST closes**, use **Start server**, or pass `--keep-llama-server` to reuse it. Changes marked **Restart required** apply on the next launch. Deleting a preset leaves model files intact. FoCST leaves external servers running.
 
-The GUI normally stops the managed server after a job. Use **Keep loaded until
-FoCST closes** for reuse, or **Start server** to keep it running until stopped,
-replaced by a different launch configuration, or the app closes. In the CLI,
-FoCST stops the process it started unless you specify `--keep-llama-server`.
-An externally managed server stays running. For a different port, use
-`--llama-base-url http://127.0.0.1:8080/v1` with an existing server or
-`--llama-port 8080` with `--llama-server-mode start`.
+</details>
 
-### Glossaries, names and untranslated text
+<details>
+<summary><strong>Custom translation instructions and style presets</strong></summary>
 
-All translation modes choose chunk boundaries locally using punctuation,
-cue timing and continuation marks. No model requests are used for splitting.
-Use `--no-sentence-aware-chunks` for fixed chunks. Name mappings take precedence over glossary entries.
+Open **Settings → Instructions**, enter guidance and turn on **Use instructions**. For example, “The two detectives are old friends. Use informal speech between them and formal speech with witnesses.”
 
-**Automatic glossary is on by default for OpenRouter, Google and OpenAI.**
-Each new translation sends the full preprocessed subtitle text in one extra
-request to the selected translation model, using the same reasoning and output
-limits. This adds time and may incur additional charges. Each chunk receives
-only the source and target terms found in its target cues, without cue numbers
-or explanations. The model can adapt the terms to context.
+Instructions start off with an empty editor and no built-in presets. **Save as…** saves a named copy. **New preset…** starts blank. **Free text** returns to your separate draft. Deleting the selected preset turns instructions off.
 
-- In **Settings → Advanced → Cloud glossary**, turn off **Automatic glossary** to skip the extra request. The CLI equivalent is `--auto-glossary=false`.
-- **Review before translation** is off by default. Enable it or pass `--review-glossary` in an interactive terminal to edit translations, exclude terms or skip the glossary for that job. Canceling review stops the job.
-- If the request fails, times out or returns no usable data, FoCST warns you and continues translating without a glossary. A normal `NONE` response means no terms were needed. Resume uses the original glossary without another request.
-- Use `--save-glossary FILE` to retain a generated glossary or `--glossary-file FILE` to reuse one without generating a new one. Cloud glossaries can be shared between cloud providers for the same language pair.
-- Local glossary generation remains opt-in and uses its own windowed extraction. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` options on OpenRouter also select the previous windowed method.
+The CLI shares saved names with the GUI. Choose at most one source per job. Without a flag, the CLI adds no instructions.
 
-```bash
-focst input.srt output.srt --auto-glossary=false
-focst input.srt output.srt --preset luna --review-glossary
-focst glossary extract input.srt terms.json --mode local
-focst input.srt output.srt --mode local --glossary-file terms.json
-focst input.srt output.srt --mode openrouter --auto-glossary --save-glossary terms.json
-focst input.srt output.srt --detect-residue --residue-report check.md
-focst input.srt output.srt --detect-residue=false
-focst input.srt output.srt --mode local --repair-residue --residue-scripts auto
-focst residue repair input.srt output.srt fixed.srt --mode openai --residue-scripts auto
-focst residue detect input.srt output.srt --residue-scripts hiragana,katakana
+```sh
+focst translate in.srt out.srt --instructions "Use formal language for the narrator."
+focst translate in.srt out.srt --instructions-file ./style.txt
+focst translate in.srt out.srt --instructions-preset "My style"
+```
+
+Use UTF-8 for multiline files. Each translation chunk receives the instructions. Name extraction, glossary generation and source text cleanup use separate prompts. Brief guidance leaves more room for dialogue. A recovery file saves the instructions used when the job started.
+
+</details>
+
+<details>
+<summary><strong>Automatic glossaries and character name dictionaries</strong></summary>
+
+Use a **glossary** for recurring terms the model can adapt to context. Use a **name dictionary** for spellings you have already chosen. Name mappings take precedence over matching glossary entries.
+
+**Cloud glossary.** On by default. FoCST makes one extra request with the full preprocessed text. Each translation chunk then receives only relevant terms, without cue numbers or explanations. Turn on **Advanced → Review before translation** or use `--review-glossary` in an interactive terminal to edit or exclude terms. You can skip the glossary for that job. Canceling review stops the job.
+
+```sh
+focst translate in.srt out.srt --review-glossary --save-glossary terms.json
+focst translate next.srt next_ko.srt --glossary-file terms.json
+```
+
+If generation fails, FoCST warns you and continues without the glossary. A normal `NONE` response means the model found no terms. Reuse a cloud glossary across cloud providers with the same language pair and direction. Resume reuses the saved glossary.
+
+**Local glossary.** Opt in with `--auto-glossary` or run `focst glossary extract` separately. The local method examines windows of subtitle chunks. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` also select this method on OpenRouter.
+
+**Names.** In **Settings → Names**, edit a dictionary or use **Extract** to search the web via OpenRouter or OpenAI. This optional search uses its own provider, requires a key and can incur charges even if you translate locally. Review the results before choosing **Use for session**, **Save as new** or **Overwrite**.
+
+```sh
 focst names cast.json --service openrouter --title "Example" --source ja --target ko
+focst translate in.srt out.srt --names cast.json --source ja --target ko
 ```
 
-New translations run `--detect-residue` by default. The offline check only
-flags matching source text. Use `--residue-scripts auto` (the default) or
-select writing systems with `--residue-scripts Hiragana,Katakana`. Use
-`--save-residue-candidates candidates.json` for machine-readable results.
-For new translation jobs the saved candidates match the final subtitle after
-cleanup and timing adjustment. The cleanup report retains the before and
-after text for review.
-`residue detect` and `scripts` also run offline.
+Applying a saved dictionary requires no search. Match the language codes and direction exactly, including regional variants.
 
-`--repair-residue` and standalone `residue repair` support all four modes.
-Only fully translated jobs run the final check. Repairs use the request timeout
-and make one attempt per candidate. Invalid corrections leave the cue unchanged.
-Checks cover the cue ID, source echo, selected scripts, protected names, line
-breaks and speaker markers. Review names and intentional quotations, especially
-when the languages share a writing system. The check cannot guarantee semantic
-accuracy or consistent wording across cues.
+</details>
 
-### CLI translation instructions
+<details>
+<summary><strong>Detect and repair untranslated words</strong></summary>
 
-Choose at most one source. The CLI shares the GUI's saved preset names but only applies instructions when you explicitly request them. Both `focst` and `focst translate` support these flags.
+**Advanced → Source text cleanup** starts in **Detect only** mode. The offline check looks for source text that also appears in the translation. **Automatic** selects writing systems for the language pair. For a custom check, search by script name or paste text such as `東京タワー` to find Han and Katakana.
 
 ```sh
-focst translate input.srt output.srt --instructions "Use a formal tone for narration."
-focst translate input.srt output.srt --instructions-file ./instructions.txt
-focst translate input.srt output.srt --instructions-preset "My saved preset"
+focst scripts --examples
+focst residue detect episode.srt episode_ko.srt --residue-scripts Hiragana,Katakana
 ```
 
-Use a UTF-8 file for multiline text. Preset names match exactly. A resumed job uses its saved instructions.
-
-### Common Options
-
-- `--source` and `--target` accept language codes or full English names from `focst list`. The defaults are `ja` and `ko`.
-- `--model`: model ID or alias for the selected mode (Gemini default `gemini-4-hydrogen`).
-- `--chunk-size`, `--context-size`, `--concurrency`: performance and context tuning.
-- `--translation-timeout 120s` sets a fresh two-minute deadline on each attempt. The default is `0` (off) in all modes.
-- `--translation-retry-attempts 3` allows up to three total attempts per translation chunk. The default is 3, including the initial request.
-- `--max-tokens` sets the output budget per request (32,768 for cloud and 8,192 for local).
-- `--prompt-cpl` asks cloud models to follow the target language's character limit per line. Long lines alone never trigger a retry or truncation.
-- `--reasoning-effort` selects the effort for OpenRouter or direct OpenAI.
-- `--thinking-level`: Gemini only, set the model's reasoning depth for translation or repair.
-- `--no-preprocess`, `--no-postprocess`: disable all preprocessing/postprocessing.
-- `--no-lang-preprocess`, `--no-lang-postprocess`: disable only language-specific rules.
-- `--names`: JSON mapping file for character names.
-- `--log-file`: append JSONL logs to a file.
-
-For full options, run `focst --help` or `focst <command> --help`.
-
-### Translation retries
-
-OpenRouter, OpenAI, Google and Local retry request timeouts, network failures,
-HTTP 408, 429 and 5xx responses, and invalid translation output. Cancellation,
-authentication failures and other rejected requests such as HTTP 400 and 404
-stop the job. Timed-out requests may still incur provider charges.
-
-The retry delay starts at 2 seconds and doubles after each failure. A longer
-`Retry-After` delay is used when available. FoCST adds up to one second of
-random jitter and caps the total delay at 60 seconds. Use
-`--translation-retry-base-delay`, `--translation-retry-max-delay` and
-`--translation-retry-jitter` to customize these durations.
-
-### Safety Guards and Limits
-
-- Both interfaces require 1–20 concurrent requests and a positive explicit output limit.
-- For managed local servers, concurrency must fit the slot count. The output limit must leave room for the prompt in each slot. Glossary extraction uses the selected local preset’s output limit unless overridden.
-- Chunk size and context size are capped at 200 and 20.
-- Name extraction max tokens are capped at 128000.
-- Output overwrite is opt-in (`--yes` or `-y`), otherwise the CLI prompts.
-
-## Session Recovery and Repair
-
-- A recovery log is created when translation ends in partial success or failure (or cancellation).
-- The log is saved next to the output file and uses this naming policy:
-  - `basename_recovery.json`
-  - `basename_recovery_0.json` to `_9.json`
-  - `basename_recovery_<UUID>.json`
-- `focst repair <session_log.json>` retries only failed chunks using the recorded timeout and retry settings. An explicit `--translation-timeout` overrides the saved timeout for repair.
-- A verified partial subtitle is updated in place. If another job took its filename before the first successful chunk, FoCST chooses a separate filename. If completed cues were edited or the v8 log lacks a checksum, review the file first. Confirm in the GUI or pass `--reuse-output` to merge those cues into a separate copy. Use `--force-repair` to translate every chunk again.
-- Resumed jobs use the original cleanup mode after all chunks succeed. Only automatic repair can incur additional cleanup charges. Requested reports stay under the recovery directory. A path outside it is reduced to its filename, and occupied names get a suffix.
-- Keep relative paths to the input, output, dictionary and glossary intact. If a generated glossary was unsaved, a temporary `*.glossary.json` beside the log is needed for repair and is removed on success.
-- Both front ends restore the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
-- This release uses v8 logs. Resume v4–v7 jobs with the version that created them or start a fresh translation. FoCST leaves unsupported logs untouched. The GUI and CLI accept v8 logs from all four modes. If a GUI job used an in-memory name mapping, select the same dictionary in the GUI or use `focst repair SESSION.json --names DICTIONARY.json`.
-- Logs are written with restrictive permissions (0600). See [Security and Privacy](#security-and-privacy).
-
-## Supported Formats and Language Behavior
-
-Formats:
-- Input file extension must be one of: `.srt`, `.vtt`, `.ttml`, `.stl`, `.ssa`, `.ass` (CLI and GUI).
-- Output file extension must be one of: `.srt`, `.vtt`, `.ttml`, `.stl`, `.ssa`, `.ass`.
-
-### Language selection
-
-Run `focst list` for 126 choices. Translation, glossary extraction, name extraction and residue commands accept the same codes and full English names. Codes ignore case and accept underscores in place of hyphens. For example, `pt_BR` selects `pt-BR`. The aliases `iw` and `zh` select `he` and `zh-Hans`. Dictionaries and other saved files use language codes.
+**Detect and repair** or `--repair-residue` sends one extra request per flagged cue to the translation model, including neighboring dialogue. To repair an existing file, specify the scripts to scan or supply a saved candidate list with `--residue-candidates`.
 
 ```sh
-focst translate in.srt out.srt --source "English (United States)" --target en-GB
-focst translate in.srt out.srt --source pt --target pt-BR
-focst translate in.srt out.srt --source zh-Hans --target zh-Hant
+focst residue repair episode.srt episode_ko.srt fixed.srt --mode openai --residue-scripts Hiragana,Katakana
 ```
 
-Choose a specific target when adapting a regional variety. For example, `pt-BR` to `pt-PT` selects European Portuguese. A target of `pt` would leave the desired variety unspecified. Identical choices, including aliases for the same code, are rejected for new jobs. Read-only residue detection can still inspect them.
+FoCST checks returned IDs, source copies, protected names and line breaks before accepting changes. Review the result for shared characters and intentional quotations.
 
-New adaptations ask the model to preserve already correct text and keep the original cue timings. Review the result, especially for languages sharing a writing system. A model's accuracy varies by language and task. Existing Simplified and Traditional Chinese conversions retain their original translation behavior.
+Click the cleanup counts on the completion screen to inspect changes. **Save cleanup report** writes a `.cleanup.md` file beside the subtitle. The CLI also supports `--residue-report check.md`, `--save-residue-candidates candidates.json` and `--detect-residue=false`. Reports can contain both source and translated text.
 
-Language-specific input cleanup applies to Japanese. Korean, Japanese and Simplified and Traditional Chinese have separate punctuation rules. Ordinary translations use the target's reading speed for timing correction when postprocessing is enabled. Line length guidance is optional for cloud models. A translated cue can contain line breaks.
+</details>
 
-When reusing a dictionary or glossary, match the full language pair and direction. A dictionary for `pt` does not automatically cover `pt-BR`. Conflicting values for the same language in one dictionary row must be resolved before use.
+<details>
+<summary><strong>Subtitle timing, reading speed and preprocessing</strong></summary>
 
-### Subtitle timing
+FoCST checks the final text after any cleanup. It counts visible character clusters and spaces, excluding line breaks. For ordinary translations, each cue keeps its start time. If the reading speed is too high or the cue is shorter than 800 ms, FoCST can extend the end into a gap.
 
-With postprocessing on, new translations measure the final text after any source text repairs. FoCST counts grapheme clusters including spaces and excludes line breaks. Each cue keeps its start. Its end can move later to meet the target reading speed or the 800 ms minimum, subject to all three limits below.
+- Add up to 500 ms per cue, with a total duration of at most 7 seconds after extension.
+- Leave 5 ms before the next cue when extending. Touching or overlapping cues keep their times.
+- Never shorten a cue, including one already longer than 7 seconds.
 
-- Add at most 500 ms per cue.
-- Leave 5 ms before the next cue when extending. Keep existing cuts and overlaps intact.
-- Stop extending at a total duration of 7 seconds. Longer original cues keep their end times.
+The CLI and **Job details** show extensions, line-length issues and up to ten IDs still above the target reading speed. Use `--no-postprocess` to keep the original timings and punctuation. `--no-lang-postprocess` disables only language-specific punctuation rules.
 
-The CLI and **Job details** show how many cues were extended and list up to ten cue IDs still above the target speed. The checks also flag short cues, long cues, overlapping or out-of-order timestamps, and line-length or line-count issues. FoCST never cuts dialogue to meet these targets.
+Input processing removes empty lines and merges consecutive WebVTT cues with identical start and end times. Japanese cleanup can remove parenthetical dialogue and symbol-only cues. Use `--no-lang-preprocess` to keep those or `--no-preprocess` to skip all input cleanup.
 
-Disable **Advanced → Postprocessing** or use `--no-postprocess` to keep the original times and punctuation. Disabling only the language-specific rules keeps timing correction active. Partial translations wait until completion for timing adjustment. Older v8 jobs without a saved subtitle profile resume with the previous timing rules.
+</details>
 
-## Security and Privacy
+<details>
+<summary><strong>Chunk size, parallel requests, timeouts and retries</strong></summary>
 
-- Keys can be stored in the OS keychain or kept only in memory (GUI session).
-- Process API keys require explicit opt-in. OpenRouter also supports selecting a private key file.
-- Logs and recovery files are written with restricted permissions (0600).
-- Dictionary files are written with restricted permissions and saved under `~/.focst/names/` (0700 directory).
-- Sensitive values are redacted in logs where possible.
-- Subtitle contents and metadata may be sent to external APIs.
+FoCST translates groups of cues called chunks. It looks for nearby sentence boundaries using punctuation, continuation marks and timing. This step runs locally without a model request. Use **Settings → Advanced** or the following CLI flags.
 
-## Costs, Rate Limits, and Quotas
+| Option | Default | What it controls |
+| --- | --- | --- |
+| `--chunk-size` | 100 | Target of 1–200 cues per request |
+| `--min-chunk-size`, `--max-chunk-size` | Target ±10 | Search range for a boundary, bounded to 1–200 |
+| `--no-sentence-aware-chunks` | Off | Use fixed-size chunks |
+| `--context-size` | 5 | Extra cues on either side, from 0 to 20 |
+| `--concurrency` | 7 cloud, 1 local | Simultaneous requests, from 1 to 20 |
+| `--max-tokens` | 32,768 cloud, 8,192 local | Output budget per request before preset overrides |
+| `--translation-timeout` | `0` | Time limit per attempt, such as `120s`. Zero disables the limit. |
+| `--translation-retry-attempts` | 3 | Total attempts per chunk, including the first. Set 1 to disable retries. |
 
-- API usage is billed by the providers (Gemini/OpenAI/OpenRouter).
-- Rate limits and quotas are enforced by providers and may cause retries or failures.
-- CLI translation stats and GUI **Job details** show provider-reported input, output, reasoning and cached tokens. Throughput divides provider token counts by full run time, including server preparation and retries. Credential prompts, overwrite confirmations and time spent reviewing the glossary are excluded.
-- Known direct models use estimated standard text prices from [OpenAI](https://developers.openai.com/api/docs/pricing) and [Google](https://aistudio.google.com/docs/pricing), including cached input. OpenRouter costs are reported totals, subtotals when some requests omit cost, or unavailable. Local translation has no cloud API charge. Missing usage, discounts and service tiers can affect the final bill.
+Managed local servers need enough slots for the selected concurrency. If the prompt and response do not fit, reduce the chunk size or context cues before increasing server memory use.
 
-## Troubleshooting / FAQ
+Network failures, timeouts, HTTP 408, 429 and 5xx responses, and invalid translations can trigger retries. Authentication failures and most other rejected requests stop the job. Delays start at 2 seconds and double up to 60 seconds, with up to 1 second of jitter. A longer `Retry-After` is respected within the cap. See `focst translate --help` for delay controls.
 
-- For Gemini translation, confirm a valid key exists in keychain or set `--allow-env`/`--env-only`.
-- If `names` fails, check web search support, the selected service key and quota.
-- The model is slow or unstable: try again or reduce concurrency.
-- Large subtitles are slow: all segments are loaded into memory; split large files if needed.
-- `--log-file` keeps growing: it appends; use a new path per run or rotate logs externally.
-- "Refusing to write to a symlink path": for security, output/log paths cannot be symlinks; use a real directory/file path.
-- "Existing output could not be reused": repair stops when the partial output can't be parsed or its segment count doesn't match; use `--force-repair` to re-translate without reusing the existing output (useful for automation where you prefer completion over reuse).
-- "Non-interactive stdin: use --yes/-y to overwrite existing output": the CLI won't prompt without a TTY; pass `--yes` (or `-y`) or choose a new output path.
-- "Model not found or no access": change the selected model in Settings or check for a newer release if a model was deprecated.
-- For long lines, try enabling character guidance in the Advanced tab or using `--prompt-cpl` in cloud mode. Check the result for over-compression.
+</details>
 
-## Development
+<details>
+<summary><strong>Stop, save and resume a translation</strong></summary>
 
-Project structure:
-- `cmd/focst`: CLI entrypoint
-- `cmd/focst-gui`: GUI entrypoint
-- `internal/`: pipeline, translation, recovery, language profiles
+Choose **Stop & save** during translation. Select **Resume** or drop the `*_recovery.json` file onto the main window. **New translation** returns to the start screen and keeps the saved job. A crash or cancellation before translation starts may leave no recovery file.
 
-Build and test:
+```sh
+focst repair episode_ko_recovery.json
+```
 
-```bash
-# Run all tests
+- Keep the original input, partial output, dictionary and any temporary `*.glossary.json` in their relative locations. Supply the same dictionary with `--names` if the original job used an in-memory mapping.
+- Resume restores the model, chunk plan, instructions, glossary, cleanup and request settings. Supply credentials and any custom local server settings again. Use `--translation-timeout` to override the saved timeout.
+- FoCST retries unfinished chunks and updates a verified partial output in place. If you edited the partial result or the log lacks a checksum, review it first. Confirm in the GUI or use `--reuse-output` to merge into a separate file. Use `--force-repair` to translate every chunk again.
+- This branch reads version 8 recovery logs. Older v8 jobs retain their original timing behavior. For v4–v7 logs, use the version that created them or start a new translation.
+
+</details>
+
+<details>
+<summary><strong>API keys, privacy and translation costs</strong></summary>
+
+**Desktop app.** In **Settings → API keys**, save a key in the OS keychain or enter it at the start of a job. Leave **Save in keychain** unchecked to keep it in memory until the app closes. The GUI does not read API keys from environment variables.
+
+**CLI.** Use `openrouter`, `openai` or `gemini` with the keychain commands.
+
+```sh
+focst env setup --service openrouter
+focst env status --service openrouter
+```
+
+To remove the saved key, run `focst env delete --service openrouter`.
+
+The CLI looks in the keychain and can prompt in an interactive terminal. For automation, `--allow-env` enables a fallback to `OPENROUTER_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`. Use `--env-only` to require the environment key and skip the keychain.
+
+For OpenRouter, `--openrouter-env-file PATH` or `OPENROUTER_ENV_FILE` selects a private file containing `OPENROUTER_API_KEY=...` before keychain lookup. Set permissions to `0600` on Unix. A missing or invalid selected file stops the command. Leave the file unset with `--env-only`.
+
+**Usage and charges.** The CLI and **Job details** show elapsed time, throughput and available token counts. OpenRouter reports costs, which can be partial. Direct API estimates use prices bundled with FoCST for recognized models. Check your provider's dashboard for actual charges. Glossaries, search, retries, timed-out requests and repairs can add cost. A local llama.cpp translation has no cloud API charge.
+
+**Private data.** Your selected server receives subtitle text, instructions and relevant terms. Recovery files, reports and verbose server logs may contain sensitive text. Only use trusted local presets, executables and server URLs. Keep secrets out of instructions and launch arguments. Review translations before sharing and make sure you have the rights to use the material. Read the [disclaimer](DISCLAIMER.md).
+
+</details>
+
+<details>
+<summary><strong>Saved settings, appearance and upgrades</strong></summary>
+
+The desktop app and CLI share named presets and keychain entries but remember their active selections separately. GUI settings save automatically. Press Enter or leave a field to commit a valid edit. Close Settings with Esc. Changes apply to the next job.
+
+- **Settings → Appearance** follows the system theme by default. Choose **Light**, **Dark** or **System** and set **UI scale** to **Auto** or 70–150%.
+- The `focst` folder in your OS user configuration directory holds `cli.json`, `cloud-presets.json`, `local-profiles.json` and `instructions.json`. The GUI keeps name dictionaries in `~/.focst/names/`.
+- Use `focst config show` to inspect CLI preferences. An explicit `--mode` overrides the saved mode for one run. Save model preferences separately for each provider.
+
+```sh
+focst config set mode gemini
+focst config set model gemini-helium --mode gemini
+focst config set thinking-level medium --mode gemini
+focst config show
+```
+
+To clear the saved mode, run `focst config unset mode`.
+
+When migrating from `focst-cloud` or `focst-local`, use `focst --mode openrouter` or `focst --mode local` with your input and output paths. With a subcommand, put `--mode` after its name. Register your OpenRouter key again. FoCST leaves the older applications' settings and keychain entries in place.
+
+</details>
+
+<details>
+<summary><strong>Troubleshooting</strong></summary>
+
+| Problem | What to check |
+| --- | --- |
+| Model unavailable or access denied | Confirm the provider, key and model ID. OpenRouter uses provider-prefixed IDs. |
+| Rate limits or repeated timeouts | Lower `--concurrency` or `--chunk-size`. Check the provider's quota. |
+| Local model runs out of memory | Check the context size, slot count, GPU memory and any MTP model. Leave room for the output. |
+| Unexpectedly long subtitles | Enable **Translation → Characters per line** on a cloud model. Review line breaks and reading speed afterward. |
+| Partial output cannot be reused | Check that it parses and has the expected cue count. Keep a copy before using `--force-repair`. |
+| CLI refuses to overwrite a file | Choose a new output path or confirm with `--yes`. Use real paths for output and logs instead of symlinks. |
+| Missing settings or unknown flags | Run `focst --version` and compare your build with the [changelog](CHANGELOG.md). |
+
+For a reproducible bug, [open an issue](https://github.com/oukeidos/focst/issues) with your OS, version and a short synthetic example. Omit real subtitles, recovery files, keys and unredacted logs. See [Contributing](CONTRIBUTING.md).
+
+</details>
+
+<a name="build-from-source"></a>
+
+<details>
+<summary><strong>Build from source, run tests and check licenses</strong></summary>
+
+Use Go 1.25.6 or newer. The Fyne desktop app needs CGO, a C compiler and platform graphics dependencies. The [release workflow](.github/workflows/release.yml) lists the Linux build packages and Windows installer steps.
+
+```sh
+git clone https://github.com/oukeidos/focst.git
+cd focst
+go build ./cmd/focst
+go build ./cmd/focst-gui
 go test ./...
-
-# Debug GUI build (enables debug state triggers)
-go build -tags debug ./cmd/focst-gui
 ```
 
-The GUI requires CGO and Fyne system dependencies for your OS.
+The two builds produce `focst` and `focst-gui` in the repository root, with `.exe` on Windows. On Linux, run `./focst --help` or `./focst-gui`. For a debug GUI build, use `go build -tags debug ./cmd/focst-gui`.
 
-## Licenses and Third-Party Notices
+FoCST is available under the [MIT license](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) and [third-party licenses](third_party_licenses/), or run `focst licenses` and `focst disclaimer`.
 
-- Project license: MIT (`LICENSE`).
-- Third-party notices: `THIRD_PARTY_NOTICES.md`.
-- Full third-party license texts: `third_party_licenses/`.
-- The CLI also provides `focst licenses` and `focst disclaimer`.
-
-### Model pricing reference
-
-Standard USD per million input/output tokens, excluding cache and tool charges.
-Rates updated on 2026-12-17.
-
-| Model | Input | Output |
-| --- | ---: | ---: |
-| Gemini 4 Hydrogen (default) | $1.50 | $7.50 |
-| Gemini 4 Neon | $3.00 | $15.00 |
-| Gemini 4 Carbon | $4.00 | $20.00 |
-| GPT-6.2 Sol (character names) | $2.00 | $10.00 |
-
-Neon and Carbon require a paid API tier. Embedded prices require a FoCST update when provider rates change.
-GPT rates apply up to 272K input tokens.
-Reasoning tokens are billed as output. Long-context, cache, and tool charges can differ.
-See [Google pricing](https://ai.google.dev/gemini-api/docs/pricing) and
-[OpenAI pricing](https://developers.openai.com/api/docs/pricing).
+</details>

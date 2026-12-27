@@ -31,7 +31,7 @@ type llamaServerOptions struct {
 }
 
 func addLlamaServerFlags(cmd *cobra.Command, opts *llamaServerOptions) {
-	cmd.Flags().StringVar(&opts.profile, "local-preset", "", "Saved local preset or gemma-31b (alias: --local-profile)")
+	cmd.Flags().StringVar(&opts.profile, "local-preset", "", "Saved local preset name (alias: --local-profile)")
 	cmd.Flags().StringVar(&opts.mtpPath, "mtp-path", "", "MTP draft model for a managed server")
 	cmd.Flags().StringVar(&opts.mode, "llama-server-mode", string(llamaserver.ModeStart), "llama.cpp server mode: external or start")
 	cmd.Flags().StringVar(&opts.serverBin, "llama-server-bin", "", "Path to llama-server executable for start mode")
@@ -127,17 +127,13 @@ func resolvePositiveIntOption(cmd *cobra.Command, flagName string, flagValue int
 func profileSettings(cmd *cobra.Command, o *modeOptions) (pipeline.Config, error) {
 	var cfg pipeline.Config
 	f := o.llama
-	p := llamaserver.Gemma31B()
-	if f.profile != "gemma-31b" {
-		profiles, err := llamaserver.LoadProfiles()
-		if err != nil {
-			return cfg, err
-		}
-		var ok bool
-		p, ok = profiles[f.profile]
-		if !ok {
-			return cfg, fmt.Errorf("unknown local preset %q", f.profile)
-		}
+	profiles, err := llamaserver.LoadProfiles()
+	if err != nil {
+		return cfg, err
+	}
+	p, ok := profiles[f.profile]
+	if !ok {
+		return cfg, fmt.Errorf("unknown local preset %q", f.profile)
 	}
 	l := &p.Launch
 	l.Profile = f.profile

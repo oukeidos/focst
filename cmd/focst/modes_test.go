@@ -664,6 +664,34 @@ func TestLocalPresetFlagAliases(t *testing.T) {
 	}
 }
 
+func TestLocalPresetRequiresSavedProfile(t *testing.T) {
+	isolateCLI(t)
+	cmd := newRootCmd()
+	var opts translateOptions
+	cmd.ResetFlags()
+	addTranslateFlags(cmd, &opts)
+	if err := cmd.ParseFlags([]string{"--local-preset", "gemma-31b"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := modeSettings(cmd, &opts.modeOptions, ""); err == nil || !strings.Contains(err.Error(), "unknown local preset") {
+		t.Fatalf("expected an unknown local preset, got %v", err)
+	}
+	p := llamaserver.DefaultProfile()
+	p.Launch.ModelPath = "main.gguf"
+	p.Launch.ModelAlias = "my-model"
+	p.Launch.MTP = true
+	p.Launch.MTPPath = "draft.gguf"
+	p.Launch.CacheType = "q8_0"
+	p.MaxTokens = 7040
+	if err := (llamaserver.Profiles{}).Change("", "gemma-31b", p); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+	if err != nil || cfg.Model != p.Launch.ModelAlias || cfg.MaxTokens != p.MaxTokens || !cfg.LlamaServer.MTP || cfg.LlamaServer.MTPPath != p.Launch.MTPPath || cfg.LlamaServer.CacheType != p.Launch.CacheType {
+		t.Fatal(cfg, err)
+	}
+}
+
 func TestCleanupFlags(t *testing.T) {
 	isolateCLI(t)
 	for _, provider := range []string{"openrouter", "openai", "gemini", "local"} {

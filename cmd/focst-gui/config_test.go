@@ -373,23 +373,26 @@ func TestLocalPresetLifecycle(t *testing.T) {
 	picker.SetSelected("New preset…")
 	pop := overlay()
 	canvas.Focused().(*widget.Entry).SetText("Gemma")
-	modes := widgets[*settingSelect](pop)
-	modes[1].SetSelected(llamaserver.GemmaProfile)
+	if modes := widgets[*settingSelect](pop); len(modes) != 1 || modes[0].Selected != localServerModes[0] {
+		t.Fatal("expected only the server mode selector")
+	}
 	fields := widgets[*settingEntry](pop)
 	path := filepath.Join(t.TempDir(), "model.gguf")
 	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fields[0].SetText(path)
 	press(t, pop, "Create")
 	if canvas.Overlays().Top() == nil || a.config.Selection.Profile != "" {
-		t.Fatal("accepted missing MTP path")
+		t.Fatal("accepted missing model path")
 	}
+	fields[0].SetText(path)
 	fields[1].SetText("draft.gguf")
 	press(t, pop, "Create")
-	want := llamaserver.Gemma31B()
+	want := llamaserver.DefaultProfile()
 	want.Launch.ModelPath = path
+	want.Launch.MTP = true
 	want.Launch.MTPPath = "draft.gguf"
+	original := want
 	check := func(name string, count int) {
 		t.Helper()
 		stored, err := llamaserver.LoadProfiles()
@@ -432,8 +435,7 @@ func TestLocalPresetLifecycle(t *testing.T) {
 		press(t, overlay(), "Delete")
 	}
 	del()
-	want.Launch.MTP = true
-	want.Launch.ModelAlias = llamaserver.Gemma31B().Launch.ModelAlias
+	want = original
 	check("Gemma", 1)
 	del()
 	want = llamaserver.Profile{}

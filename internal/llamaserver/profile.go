@@ -23,25 +23,8 @@ type Profile struct {
 	StayLoaded             bool
 }
 
-const GemmaProfile = "Gemma 4 31B · Q3_K_S + MTP"
-
 func DefaultProfile() Profile {
 	return Profile{Launch: Normalize(LaunchConfig{Mode: ModeStart, ModelAlias: "local-model"}), Concurrency: 1, MaxTokens: localllm.DefaultMaxTokens}
-}
-
-func Gemma31B() Profile {
-	p := DefaultProfile()
-	p.MaxTokens = 7040
-	l := &p.Launch
-	l.ModelAlias = "gemma-4-31B-it-Q3_K_S"
-	l.CtxSize = 10240
-	l.MTP = true
-	l.GPUOnly = true
-	l.Reasoning = "off"
-	l.CacheType = "q8_0"
-	l.FlashAttention = "on"
-	l.ExtraArgs = []string{"--ubatch-size", "32", "--no-warmup"}
-	return p
 }
 
 func ValidateURL(s string) error {
@@ -94,9 +77,6 @@ type Profiles map[string]Profile
 func (p Profiles) Names() []string { return slices.Sorted(maps.Keys(p)) }
 
 func (p Profiles) CheckName(name, replacing string) error {
-	if strings.EqualFold(name, "gemma-31b") {
-		return fmt.Errorf("reserved preset name")
-	}
 	return userconfig.CheckPresetName(p, name, replacing)
 }
 

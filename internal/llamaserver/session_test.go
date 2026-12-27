@@ -68,8 +68,13 @@ func TestSessionOwnershipAndReuse(t *testing.T) {
 	}
 }
 
-func TestGemmaProfileAndGPUChecks(t *testing.T) {
-	p := Gemma31B()
+func TestMTPProfileAndGPUChecks(t *testing.T) {
+	p := DefaultProfile()
+	p.Launch.CtxSize = 10240
+	p.Launch.MTP = true
+	p.Launch.GPUOnly = true
+	p.Launch.CacheType = "q8_0"
+	p.Launch.Reasoning = "off"
 	p.Launch.ModelPath = "my.gguf"
 	if p.Validate() == nil {
 		t.Fatal("missing draft accepted")
