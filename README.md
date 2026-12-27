@@ -2,7 +2,12 @@
 
 Translate **SRT, WebVTT, ASS, SSA, TTML and STL** subtitles in an open-source desktop app or from the command line. Use **OpenRouter**, the **OpenAI API** or the **Google Gemini API** for cloud translation. For offline subtitle translation, run a **local LLM with llama.cpp**.
 
-FoCST sends neighboring dialogue for context and checks the subtitle IDs in each response. Review a glossary before translating, give the model instructions about how characters speak, and resume a long job where you left off. The language picker offers **126 choices**, including regional and script variants.
+- **Clean up the source** by merging adjacent WebVTT cues with identical timestamps and removing bracketed Japanese notes.
+- **Keep sentences together** across long files by choosing natural breaks between requests.
+- **Keep terminology consistent** with a shared glossary tailored to each cloud request.
+- **Catch misaligned dialogue** when a local model pairs a translation with the wrong cue.
+- **Fix untranslated words** with an offline scan and optional corrections for flagged cues only.
+- **Make subtitles easier to read** with cleaner punctuation and extra reading time where gaps allow.
 
 [Download FoCST](https://github.com/oukeidos/focst/releases) · [Installation](#install) · [Quick start](#translate-your-first-subtitle-file) · [Detailed guide](#detailed-guide)
 
@@ -215,17 +220,21 @@ Click the cleanup counts on the completion screen to inspect changes. **Save cle
 </details>
 
 <details>
-<summary><strong>Subtitle timing, reading speed and preprocessing</strong></summary>
+<summary><strong>Subtitle preprocessing, postprocessing and reading speed</strong></summary>
 
-FoCST checks the final text after any cleanup. It counts visible character clusters and spaces, excluding line breaks. For ordinary translations, each cue keeps its start time. If the reading speed is too high or the cue is shorter than 800 ms, FoCST can extend the end into a gap.
+**Before translation**, FoCST trims whitespace and drops empty lines. It decodes HTML entities such as `&amp;` in SRT and WebVTT files and merges consecutive WebVTT cues with identical start and end times.
+
+For Japanese input, FoCST also removes text in parentheses and square brackets and skips cues containing only symbols or punctuation. For example, `（足音）誰かいる？` becomes `誰かいる？`. Use `--no-lang-preprocess` to keep sound descriptions, speaker labels and any dialogue inside brackets. The `--no-preprocess` flag skips all preprocessing.
+
+**After translation**, FoCST applies separate punctuation rules for Korean, Japanese, Simplified Chinese and Traditional Chinese. All four convert `...` to `…`. For example, an ordinary comma between phrases becomes a space in Simplified Chinese and a full-width comma in Traditional Chinese.
+
+**Reading speed** is based on the final text after cleanup. FoCST counts visible character clusters and spaces, excluding line breaks. For ordinary translations, each cue keeps its start time. If the reading speed is too high or the cue is shorter than 800 ms, FoCST can extend the end into a gap.
 
 - Add up to 500 ms per cue, with a total duration of at most 7 seconds after extension.
 - Leave 5 ms before the next cue when extending. Touching or overlapping cues keep their times.
 - Never shorten a cue, including one already longer than 7 seconds.
 
 The CLI and **Job details** show extensions, line-length issues and up to ten IDs still above the target reading speed. Use `--no-postprocess` to keep the original timings and punctuation. `--no-lang-postprocess` disables only language-specific punctuation rules.
-
-Input processing removes empty lines and merges consecutive WebVTT cues with identical start and end times. Japanese cleanup can remove parenthetical dialogue and symbol-only cues. Use `--no-lang-preprocess` to keep those or `--no-preprocess` to skip all input cleanup.
 
 </details>
 

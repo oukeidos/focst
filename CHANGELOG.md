@@ -2,56 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-27
 
-- Removed the built-in Gemma 4 31B template from the GUI and CLI. Existing local presets keep their settings. New managed presets accept an optional MTP draft model.
-
-- Added optional translation instructions and reusable presets for all four routes. The GUI starts with an empty editor and instructions off. The CLI accepts text, a UTF-8 file or a saved preset. Resumed jobs keep their original instructions.
-
-- Subtitle timing now uses the final cleaned text and extends cues only into available gaps, by up to 500 ms. The CLI and GUI job details show remaining reading-speed issues. Older recovery logs retain their original timing behavior.
-
-- Redesigned the GUI language pickers with grouped variants, native name and code search, and guidance for conversions. Incomplete swaps keep the last saved language pair and dictionary.
-
-- Expanded the shared language list from 110 to 126 choices. The CLI accepts codes or full English names, supports regional and language variety conversions, and checks language pairs before starting a job. Existing `iw` and `zh` inputs still work.
-
-- Fixed a visible square behind the main window’s plus sign and progress ring in the GUI.
-
-- Cloud translations now build a glossary by default with the selected model. Both the GUI and CLI support optional review, send only relevant terms per chunk, reuse the glossary on resume and continue with a warning if generation fails.
-
-- The writing system picker now shows examples supported by available fonts and leaves the example blank when none can be displayed. All writing systems remain searchable and selectable.
-
-- Replaced the GUI's custom writing system text field with a searchable multi-select picker. Search by name or paste text, preview example characters and remove individual selections. Existing settings and CLI syntax still work.
-
-- Added offline source text checks by default and optional cleanup across all four translation modes in the GUI and CLI. Cleanup preserves dialogue lines and reports matches, fixes, remaining cues, time and cost.
-
-- Unified local and cloud preset creation, automatic saving, duplication, renaming and deletion. The GUI shows when llama.cpp needs a restart, and the CLI accepts `--local-preset` alongside `--local-profile`.
-
-- Replaced the cloud Custom slot with New preset… in Settings. New presets start with a blank model ID. The quick menu lists built-in and named presets only.
-
-- Added named cloud presets with automatic saving, duplication, renaming, deletion and quick switching in the GUI. The CLI can load them with `--preset`.
-
-- Protected newer subtitles during recovery, added explicit reuse of edited partial files, and kept partial progress, residue checks and reports across resumes.
-- Aligned reasoning overrides, numeric limits and local context checks. Incomplete local responses now retain usage and trigger retries. Glossary extraction respects the selected profile’s output limit.
-- Kept unrelated settings drafts from blocking translation and preserved advanced local profile fields on save.
-- Made OpenRouter the CLI default for name searches. Both search providers now require completed search evidence, validate results consistently and use a ten-minute deadline.
-- Unified CLI and GUI translation statistics, including server preparation time, token throughput, reported cost subtotals and direct price estimates for Luna and Helium.
-
-- Unified translation retries and timeouts across all four modes. New jobs default to three attempts per chunk with no timeout. An expired request can retry, while canceling the job stops retries.
-
-- Simplified the project name to FoCST in the GUI, CLI and README.
-
-- GUI settings now save automatically and close with Esc or the window close button. Profile edits, dictionary edits and API keys retain explicit save controls.
-
-- Redesigned GUI settings, added OpenRouter name extraction and chunk, retry and timeout controls, and separated New translation from Resume after stopping.
-
-- Added System, Light and Dark themes and adjustable UI scaling in GUI settings. Changes apply immediately and persist across launches.
-
-- Added shared translation presets, custom model IDs and local llama.cpp profiles, redesigned the GUI with a single progress ring, and enabled CLI and GUI jobs to resume each other’s v8 sessions.
-
-- Made OpenRouter the CLI default, added direct OpenAI translation, unified cloud prompts with Gemini, and preserved multiline input and output with exact source checks for local translation. Cloud line length guidance is opt-in (`--prompt-cpl`). Resume pre-v8 jobs with their original version.
-
-- Unified subtitle chunking across all modes using punctuation and cue timing, removing model requests for boundary selection and the `llm` planner option. Sessions saved with the model-based planner must be resumed in the previous version.
-- Added Gemini thinking level selection to the CLI and GUI and preserved the selected level when resuming a translation.
+- Made OpenRouter the default in the GUI and CLI. Both now support direct OpenAI, Google Gemini and local llama.cpp translation.
+- Added v8 recovery logs that the GUI and CLI can resume without overwriting newer files. Resume older jobs with the version that created them.
+- Enabled automatic glossaries for cloud translation by default. Each job sends the full subtitle text in one extra request. Review terms before translation or disable generation with `--auto-glossary=false`.
+- Added llama.cpp server controls and optional MTP draft models to the GUI. Removed the built-in `gemma-31b` template while preserving saved presets.
+- Unified sentence-aware chunking across modes using punctuation and cue timing. Added checks for mismatched cues in local translations.
+- Enabled offline detection of untranslated text by default in all modes. Added optional repair for individual flagged cues.
+- Expanded the language list to 126 choices and added regional and script conversions. The GUI supports searches by native name or language code.
+- Added custom translation instructions and reusable instruction presets to the GUI and CLI.
+- Added shared cloud and local presets, custom model IDs and Gemini thinking levels to both interfaces.
+- Added OpenRouter name searches to the GUI and made OpenRouter the default for CLI name searches. OpenAI remains available in both.
+- Updated reading-speed checks to use the final text after cleanup. Subtitles can extend into available gaps by up to 500 ms.
+- Redesigned the GUI settings and progress display, added themes and UI scaling, and separated New translation from Resume.
+- Set all modes to three attempts per chunk with no timeout by default. Unified elapsed time, token throughput and cost reporting across the GUI and CLI.
 
 ## [0.2.0] - 2026-12-17
 
