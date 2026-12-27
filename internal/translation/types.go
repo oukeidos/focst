@@ -13,6 +13,7 @@ type SegmentData struct {
 
 // RequestData is the full JSON structure used by text translation clients.
 type RequestData struct {
+	Glossary      string        `json:"-"` // Per-chunk system instruction, never part of the cue payload.
 	ContextBefore []SegmentData `json:"context_before"`
 	Target        []SegmentData `json:"target"`
 	ContextAfter  []SegmentData `json:"context_after"`

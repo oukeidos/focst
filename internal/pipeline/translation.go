@@ -118,12 +118,10 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 	}
 	defer closeClient()
 	tr.SetChunkPlanning(cfg.ChunkPlanOptions())
-	var glossaryMapping map[string]string
+	var artifact glossary.Artifact
 	effectiveGlossaryPath := cfg.GlossaryPath
-	glossaryChecksum := ""
-	glossaryPromptVersion := ""
-	var generatedGlossary glossary.Artifact
 	var glossaryUsage translation.UsageMetadata
+	var glossaryStatus string
 	if cfg.AutoGlossary {
 		if err := confirmGeneratedGlossaryOverwrite(cfg); err != nil {
 			return TranslationResult{}, err
@@ -133,61 +131,39 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			return TranslationResult{}, err
 		}
 		tr.SetChunkPlan(planned)
-		glossaryClient, ok := client.(translation.TextCompleter)
-		if !ok {
-			return TranslationResult{}, fmt.Errorf("glossary extraction requires OpenRouter or local")
-		}
-		artifact, usage, err := extractGlossaryWithClient(ctx, cfg, glossaryClient, segments, planned, srcLang, tgtLang)
+		artifact, glossaryUsage, glossaryStatus, err = generateForTranslation(ctx, cfg, client, segments, planned, srcLang, tgtLang)
 		if err != nil {
-			return TranslationResult{}, err
+			return TranslationResult{Usage: glossaryUsage}, err
 		}
-		glossaryUsage = usage
-		generatedGlossary = artifact
-		glossaryMapping = glossary.Mapping(artifact.Entries)
-		glossaryPromptVersion = artifact.PromptVersion
-		if cfg.SaveGlossaryPath != "" {
+		if artifact.Version != 0 && cfg.SaveGlossaryPath != "" {
 			if err := glossary.SaveArtifact(cfg.SaveGlossaryPath, artifact); err != nil {
-				return TranslationResult{}, err
-			}
-			checksum, err := glossary.ChecksumFile(cfg.SaveGlossaryPath)
-			if err != nil {
-				return TranslationResult{}, fmt.Errorf("failed to checksum generated glossary: %w", err)
+				return TranslationResult{Usage: glossaryUsage}, err
 			}
 			effectiveGlossaryPath = cfg.SaveGlossaryPath
-			glossaryChecksum = checksum
 		}
-		logger.Info("Generated glossary",
-			"event", "glossary_generated",
-			"saved", cfg.SaveGlossaryPath != "",
-			"path", effectiveGlossaryPath,
-			"entries", len(artifact.Entries),
-			"rejected", artifact.RejectedCount,
-			"checksum", glossaryChecksum,
-		)
 	} else if cfg.GlossaryPath != "" {
-		artifact, err := glossary.LoadArtifact(cfg.GlossaryPath)
+		artifact, err = glossary.LoadArtifact(cfg.GlossaryPath)
 		if err != nil {
 			return TranslationResult{}, err
 		}
-		checksum, err := glossary.ChecksumFile(cfg.GlossaryPath)
-		if err != nil {
-			return TranslationResult{}, fmt.Errorf("failed to checksum glossary: %w", err)
-		}
-		glossaryMapping = glossary.Mapping(artifact.Entries)
-		glossaryChecksum = checksum
-		glossaryPromptVersion = artifact.PromptVersion
-		logger.Info("Loaded glossary",
-			"event", "glossary_loaded",
-			"path", cfg.GlossaryPath,
-			"entries", len(artifact.Entries),
-			"checksum", checksum,
-		)
 	}
-	finalMapping := mergeMappings(glossaryMapping, cfg.NamesMapping)
-	glossaryOverrideCount := mappingOverrideCount(glossaryMapping, cfg.NamesMapping)
-	if len(finalMapping) > 0 {
-		tr.SetNamesMapping(finalMapping)
-		logger.Info("Loaded translation mapping", "count", len(finalMapping), "glossary_entries", len(glossaryMapping), "names_entries", len(cfg.NamesMapping), "glossary_overrides", glossaryOverrideCount)
+	var glossaryChecksum string
+	if effectiveGlossaryPath != "" {
+		glossaryChecksum, err = glossary.ChecksumFile(effectiveGlossaryPath)
+		if err != nil {
+			return TranslationResult{Usage: glossaryUsage}, fmt.Errorf("failed to checksum glossary: %w", err)
+		}
+	}
+	if artifact.Version != 0 {
+		event := "glossary_loaded"
+		if cfg.AutoGlossary {
+			event = "glossary_generated"
+		}
+		logger.Info("Translation glossary", "event", event, "saved", effectiveGlossaryPath != "", "path", effectiveGlossaryPath, "entries", len(artifact.Entries), "rejected", artifact.RejectedCount, "checksum", glossaryChecksum)
+	}
+	finalMapping, glossaryOverrideCount, err := applyGlossary(tr, artifact, cfg.Provider, srcLang, tgtLang, cfg.NamesMapping)
+	if err != nil {
+		return TranslationResult{Usage: glossaryUsage}, err
 	}
 
 	// 4. Translate
@@ -213,7 +189,7 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 	translated, failed, err := tr.TranslateSRT(ctx, segments, tracker.observe)
 	translationErr := err
 	if err != nil && len(translated) == 0 {
-		return TranslationResult{Usage: addUsage(glossaryUsage, tr.GetUsage())}, fmt.Errorf("fatal translation error: %w", err)
+		return TranslationResult{GlossaryStatus: glossaryStatus, Usage: addUsage(glossaryUsage, tr.GetUsage())}, fmt.Errorf("fatal translation error: %w", err)
 	}
 
 	// 5. Handle Results
@@ -224,10 +200,11 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 	}
 	status := translationStatusFromRecovery(recovery.CalculateStatus(len(failed), totalChunks))
 	result := TranslationResult{
-		Status:       status,
-		Usage:        addUsage(glossaryUsage, tr.GetUsage()),
-		FailedChunks: len(failed),
-		TotalChunks:  totalChunks,
+		Status:         status,
+		GlossaryStatus: glossaryStatus,
+		Usage:          addUsage(glossaryUsage, tr.GetUsage()),
+		FailedChunks:   len(failed),
+		TotalChunks:    totalChunks,
 	}
 	logger.Info("Translation finished", "status", status)
 	canceled := ctx.Err() != nil
@@ -300,10 +277,10 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 				return result, fmt.Errorf("failed to convert names path to relative: %w", err)
 			}
 		}
-		temporaryGlossary := cfg.AutoGlossary && effectiveGlossaryPath == ""
+		temporaryGlossary := cfg.AutoGlossary && effectiveGlossaryPath == "" && artifact.Version != 0 && (artifact.PromptVersion != glossary.CloudPromptVersion || len(artifact.Entries) > 0)
 		if temporaryGlossary {
 			effectiveGlossaryPath = logPath + ".glossary.json"
-			data, err := json.Marshal(generatedGlossary)
+			data, err := json.Marshal(artifact)
 			if err != nil {
 				return result, err
 			}
@@ -339,7 +316,7 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			NamesPath:             relativeNamesPath,
 			GlossaryPath:          relativeGlossaryPath,
 			GlossaryChecksum:      glossaryChecksum,
-			GlossaryPromptVersion: glossaryPromptVersion,
+			GlossaryPromptVersion: artifact.PromptVersion,
 			GlossaryOverrideCount: glossaryOverrideCount,
 			ChunkSize:             cfg.ChunkSize,
 			ContextSize:           cfg.ContextSize,

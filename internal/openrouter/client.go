@@ -146,7 +146,7 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	payload := chatCompletionRequest{
 		Model: c.model,
 		Messages: []chatMessage{
-			{Role: "system", Content: c.systemInstruction},
+			{Role: "system", Content: c.systemInstruction + request.Glossary},
 			{Role: "user", Content: string(requestJSON)},
 		},
 		MaxTokens:      c.maxTokens,
@@ -191,8 +191,7 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 }
 
 // CompleteText sends a plain text chat-completion request without JSON schema
-// forcing. It is used for local helper passes where experiments showed that
-// plaintext Markdown is more reliable than structured JSON.
+// forcing. Glossary extraction supplies its own text format.
 func (c *Client) CompleteText(ctx context.Context, systemPrompt, userPrompt string, maxTokens int) (*translation.TextCompletion, error) {
 	return c.CompleteTextWithOptions(ctx, systemPrompt, userPrompt, translation.TextCompletionOptions{
 		MaxTokens: maxTokens,
@@ -240,20 +239,22 @@ func (c *Client) CompleteTextWithOptions(ctx context.Context, systemPrompt, user
 		return nil, apperrors.Transient(fmt.Errorf("OpenRouter text request failed: %w", err))
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, apperrors.Validation(fmt.Errorf("OpenRouter text status=%s body=%s", resp.Status, string(respBody)))
+		return nil, apperrors.Validation(fmt.Errorf("OpenRouter text status=%s", resp.Status))
 	}
 
 	var completion chatCompletionResponse
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, apperrors.Validation(fmt.Errorf("failed to decode OpenRouter text response: %w", err))
 	}
+	out := &translation.TextCompletion{Usage: usageMetadata(completion.Usage)}
 	if len(completion.Choices) == 0 {
-		return nil, apperrors.Validation(fmt.Errorf("OpenRouter text response had no choices"))
+		return out, apperrors.Validation(fmt.Errorf("OpenRouter text response had no choices"))
 	}
-	return &translation.TextCompletion{
-		Content: completion.Choices[0].Message.Content,
-		Usage:   usageMetadata(completion.Usage),
-	}, nil
+	if reason := completion.Choices[0].FinishReason; reason != "" && reason != "stop" {
+		return out, apperrors.Validation(fmt.Errorf("incomplete OpenRouter text response (%s)", reason))
+	}
+	out.Content = completion.Choices[0].Message.Content
+	return out, nil
 }
 
 // CompleteJSONWithOptions sends a chat-completion request with JSON response

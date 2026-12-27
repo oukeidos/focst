@@ -71,8 +71,15 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 
 	// The SDK fills defaults in place; each worker needs its own config/content.
 	config := c.config
+	if request.Glossary != "" {
+		var base string
+		if config.SystemInstruction != nil && len(config.SystemInstruction.Parts) > 0 {
+			base = config.SystemInstruction.Parts[0].Text
+		}
+		config.SystemInstruction = &genai.Content{Parts: []*genai.Part{{Text: base + request.Glossary}}}
+	}
 	config.ResponseJsonSchema = translation.CloudSchema()
-	out, err := c.completeJSON(ctx, string(requestJSON), config)
+	out, err := c.complete(ctx, string(requestJSON), config)
 	if err != nil {
 		if out != nil {
 			return &translation.ResponseData{Usage: out.Usage}, err
@@ -82,15 +89,22 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	return translation.DecodeResponse(out.Content, out.Usage)
 }
 
+func (c *Client) CompleteText(ctx context.Context, system, user string, limit int) (*translation.TextCompletion, error) {
+	return c.complete(ctx, user, genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{Parts: []*genai.Part{{Text: system}}},
+		MaxOutputTokens:   int32(limit),
+	})
+}
+
 func (c *Client) CompleteJSONWithOptions(ctx context.Context, system, user string, schema map[string]any, opts translation.TextCompletionOptions) (*translation.TextCompletion, error) {
 	config := c.config
 	config.SystemInstruction = &genai.Content{Parts: []*genai.Part{{Text: system}}}
 	config.ResponseJsonSchema = schema
 	config.MaxOutputTokens = int32(opts.MaxTokens)
-	return c.completeJSON(ctx, user, config)
+	return c.complete(ctx, user, config)
 }
 
-func (c *Client) completeJSON(ctx context.Context, user string, config genai.GenerateContentConfig) (*translation.TextCompletion, error) {
+func (c *Client) complete(ctx context.Context, user string, config genai.GenerateContentConfig) (*translation.TextCompletion, error) {
 	if c.thinkingLevel != "" {
 		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: c.thinkingLevel}
 	}

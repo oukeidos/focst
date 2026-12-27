@@ -12,6 +12,7 @@ import (
 
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/chunker"
+	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/srt"
@@ -130,6 +131,7 @@ type Translator struct {
 	usageMu           sync.Mutex
 	retryPolicy       RetryPolicy
 	requestTimeout    time.Duration
+	cloudGlossary     []glossary.Entry
 	namesMapping      map[string]string
 	srcLang           language.Language
 	tgtLang           language.Language
@@ -252,6 +254,8 @@ func (t *Translator) SetChunkPlan(plan chunker.ChunkPlan) {
 func (t *Translator) ChunkPlan() chunker.ChunkPlan {
 	return chunker.ChunkPlan{Chunks: append([]chunker.PlannedChunk(nil), t.lastPlan.Chunks...)}
 }
+
+func (t *Translator) SetCloudGlossary(entries []glossary.Entry) { t.cloudGlossary = entries }
 
 // SetNamesMapping sets the character name dictionary.
 func (t *Translator) SetNamesMapping(mapping map[string]string) {
@@ -643,9 +647,11 @@ func (t *Translator) planChunks(segments []srt.Segment) ([]chunker.Chunk, chunke
 }
 
 func (t *Translator) prepareRequest(chunk chunker.Chunk) translation.RequestData {
+	target := toSegmentData(chunk.Target)
 	return translation.RequestData{
+		Glossary:      glossary.CloudReference(t.cloudGlossary, target),
 		ContextBefore: toSegmentData(chunk.Context.Before),
-		Target:        toSegmentData(chunk.Target),
+		Target:        target,
 		ContextAfter:  toSegmentData(chunk.Context.After),
 	}
 }

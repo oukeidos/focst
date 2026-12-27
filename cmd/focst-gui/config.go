@@ -24,6 +24,7 @@ type AppConfig struct {
 	NamesMapping map[string]string
 
 	// Advanced Settings
+	CloudGlossary, ReviewGlossary            bool
 	CleanupMode, CleanupScripts              string
 	SaveCleanupReport                        bool
 	ChunkSize, ContextSize, MinCues, MaxCues int

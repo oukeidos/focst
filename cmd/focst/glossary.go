@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oukeidos/focst/internal/cleanup"
 	"github.com/oukeidos/focst/internal/files"
+	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -70,7 +75,7 @@ func newGlossaryExtractCmd() *cobra.Command {
 }
 
 func addGlossaryExtractFlags(cmd *cobra.Command, opts *glossaryOptions) {
-	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", openrouter.DefaultMaxTokens, "Maximum generated tokens per request")
+	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", 0, "Maximum generated tokens per request (32768 cloud, 8192 local)")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per glossary request; 0 disables the timeout")
 	cmd.Flags().IntVar(&opts.chunkSize, "chunk-size", 100, "Number of segments per translation chunk")
 	cmd.Flags().IntVar(&opts.contextSize, "context-size", 5, "Number of context segments before/after")
@@ -80,9 +85,9 @@ func addGlossaryExtractFlags(cmd *cobra.Command, opts *glossaryOptions) {
 	cmd.Flags().StringVar(&opts.chunkBoundaryPlanner, "chunk-boundary-planner", pipeline.ChunkBoundaryPlannerDeterministic, "Boundary planner: deterministic or off")
 	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code (default: ja)")
 	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code (default: ko)")
-	cmd.Flags().IntVar(&opts.runs, "glossary-runs", 3, "Number of glossary extraction runs per glossary window")
-	cmd.Flags().IntVar(&opts.windowChunks, "glossary-window-chunks", 3, "Number of translation chunks per glossary extraction window")
-	cmd.Flags().StringVar(&opts.artifactsDir, "glossary-artifacts", "", "Directory for glossary debug artifacts")
+	cmd.Flags().IntVar(&opts.runs, "glossary-runs", 3, "Use windowed extraction with this many runs per window")
+	cmd.Flags().IntVar(&opts.windowChunks, "glossary-window-chunks", 3, "Use windowed extraction with this many chunks per window")
+	cmd.Flags().StringVar(&opts.artifactsDir, "glossary-artifacts", "", "Use windowed extraction and save debug artifacts here")
 	cmd.Flags().StringVar(&opts.logFilePath, "log-file", "", "Path to save machine-readable JSONL logs")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite glossary output file without asking")
 	cmd.Flags().BoolVar(&opts.noPreprocess, "no-preprocess", false, "Disable all preprocessing")
@@ -139,6 +144,7 @@ func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions
 	cfg.NoLangPreprocess = opts.noLangPreprocess
 	cfg.SourceLang = opts.sourceLangCode
 	cfg.TargetLang = opts.targetLangCode
+	cfg.WindowedGlossary = windowedGlossary(cmd, cfg.Provider)
 	cfg.GlossaryRuns = opts.runs
 	cfg.GlossaryWindowChunks = opts.windowChunks
 	cfg.GlossaryArtifactsDir = opts.artifactsDir
@@ -165,4 +171,56 @@ func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions
 		return err
 	}
 	return nil
+}
+
+// Preserve explicit OpenRouter window/run settings from earlier releases.
+func windowedGlossary(cmd *cobra.Command, provider string) bool {
+	return provider == pipeline.ProviderOpenRouter && (flagChanged(cmd, "glossary-runs") || flagChanged(cmd, "glossary-window-chunks") || flagChanged(cmd, "glossary-artifacts"))
+}
+
+func reviewGlossary(ctx context.Context, entries []glossary.Entry) ([]glossary.Entry, error) {
+	return reviewTerms(ctx, entries, os.Stdin, os.Stderr)
+}
+
+func reviewTerms(ctx context.Context, entries []glossary.Entry, input io.Reader, out io.Writer) ([]glossary.Entry, error) {
+	for i, e := range entries {
+		fmt.Fprintf(out, "%4d  %s → %s\n", i+1, e.Source, e.Rendering)
+	}
+	fmt.Fprintln(out, "Enter a row number and replacement text to edit. Enter just a number to remove it.")
+	fmt.Fprintln(out, "Press Enter to translate, type skip to omit the glossary or cancel to stop.")
+	scanner := bufio.NewScanner(input)
+	for {
+		fmt.Fprint(out, "> ")
+		line := make(chan string, 1)
+		go func() {
+			defer close(line)
+			if scanner.Scan() {
+				line <- scanner.Text()
+			}
+		}()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case text, ok := <-line:
+			if !ok {
+				return nil, fmt.Errorf("glossary review ended before confirmation")
+			}
+			text = strings.TrimSpace(text)
+			switch text {
+			case "cancel":
+				return nil, context.Canceled
+			case "skip":
+				return nil, nil
+			case "":
+				return glossary.CloudEntries(entries, nil), nil
+			}
+			id, value, _ := strings.Cut(text, " ")
+			n, err := strconv.Atoi(id)
+			if err != nil || n < 1 || n > len(entries) {
+				fmt.Fprintln(out, "Enter a listed row number.")
+				continue
+			}
+			entries[n-1].Rendering = strings.TrimSpace(value)
+		}
+	}
 }

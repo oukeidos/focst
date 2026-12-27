@@ -32,6 +32,7 @@ type homeView struct {
 }
 
 type jobView struct {
+	glossary                                     string
 	cleanup                                      *pipeline.CleanupResult
 	phase                                        string
 	model, provider, input, output, log, problem string
@@ -245,6 +246,7 @@ func (a *focstApp) display(state AppState) {
 	o := h.orbit
 	o.frame = orbitFrame{state: state}
 	h.more.Hide()
+	h.report.OnTapped = a.showCleanupReport
 	h.report.Hide()
 	h.fresh.Hide()
 	h.action.Importance = widget.LowImportance
@@ -298,7 +300,16 @@ func (a *focstApp) display(state AppState) {
 		o.frame.progress = 1
 		h.name.SetText(filepath.Base(j.output))
 		if r := j.cleanup; r != nil {
-			h.report.SetText(r.Counts() + "  ›")
+			label := r.Counts()
+			if j.glossary == pipeline.GlossaryFallback {
+				label = "Glossary skipped · Cleanup"
+			}
+			h.report.SetText(label + "  ›")
+			h.report.Show()
+		}
+		if j.glossary == pipeline.GlossaryFallback && j.cleanup == nil {
+			h.report.OnTapped = a.jobDetails
+			h.report.SetText("Glossary skipped   ·   Details  ›")
 			h.report.Show()
 		}
 		h.info.SetText(clockLabel(j.elapsed) + "   ·   " + j.cost())
@@ -354,7 +365,7 @@ func (a *focstApp) drawProgress() {
 	}
 	if j.phase != "" {
 		h.name.SetText(j.phase)
-		if !j.stopping {
+		if !j.stopping && !o.frame.loading {
 			h.action.SetText("Stop cleanup")
 		}
 	}
@@ -401,6 +412,9 @@ func (a *focstApp) jobDetails() {
 			info += fmt.Sprintf("   ·   Cache write   %d", u.CacheWriteTokenCount)
 		}
 		info += fmt.Sprintf("\nOutput   %.2f tok/s   ·   Total   %.2f tok/s\nAveraged over the full run (%.2fs)", s.OutputRate, s.TotalRate, j.elapsed.Seconds())
+	}
+	if j.glossary != "" {
+		info += "\n\n" + j.glossary
 	}
 	if j.cleanup != nil {
 		info += "\n\n" + j.cleanup.Details(j.provider, j.model)

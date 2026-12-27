@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Cloud translations now build a glossary by default with the selected model. Both the GUI and CLI support optional review, send only relevant terms per chunk, reuse the glossary on resume and continue with a warning if generation fails.
+
 - The writing system picker now shows examples supported by available fonts and leaves the example blank when none can be displayed. All writing systems remain searchable and selectable.
 
 - Replaced the GUI's custom writing system text field with a searchable multi-select picker. Search by name or paste text, preview example characters and remove individual selections. Existing settings and CLI syntax still work.

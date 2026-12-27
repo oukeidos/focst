@@ -35,7 +35,7 @@ func LoadArtifact(path string) (Artifact, error) {
 	if artifact.Version != 1 {
 		return Artifact{}, fmt.Errorf("unsupported glossary artifact version: %d", artifact.Version)
 	}
-	if artifact.PromptVersion != PromptVersion {
+	if artifact.PromptVersion != PromptVersion && artifact.PromptVersion != CloudPromptVersion {
 		return Artifact{}, fmt.Errorf("unsupported glossary prompt version: %s", artifact.PromptVersion)
 	}
 	return artifact, nil

@@ -79,6 +79,7 @@ func TestRunTranslationAutoGlossaryInjectsWithoutSavingByDefault(t *testing.T) {
 		TargetLang:           "ko",
 		Overwrite:            true,
 		AutoGlossary:         true,
+		WindowedGlossary:     true,
 		GlossaryRuns:         1,
 		GlossaryWindowChunks: 3,
 	})
@@ -129,6 +130,7 @@ func TestRunTranslationAutoGlossarySavesAndInjectsWhenSavePathSet(t *testing.T) 
 		AutoGlossary:         true,
 		SaveGlossaryPath:     glossaryPath,
 		GlossaryArtifactsDir: artifactsDir,
+		WindowedGlossary:     true,
 		GlossaryRuns:         1,
 		GlossaryWindowChunks: 3,
 	})
@@ -259,6 +261,7 @@ func TestRunGlossaryExtractionWritesArtifactWithoutTranslation(t *testing.T) {
 		TargetLang:           "ko",
 		Overwrite:            true,
 		GlossaryArtifactsDir: artifactsDir,
+		WindowedGlossary:     true,
 		GlossaryRuns:         1,
 		GlossaryWindowChunks: 3,
 	})
@@ -486,7 +489,7 @@ func testRecoveryGlossaryLifetime(t *testing.T, mode string) {
 	server := glossaryServer(t, mode)
 	defer server.Close()
 	server.failTranslation.Store(true)
-	cfg := Config{Provider: mode, APIKey: "test-key", BaseURL: server.URL + "/v1", Model: "test-model", InputPath: writeSyntheticSRT(t, dir), OutputPath: filepath.Join(dir, "out.srt"), SourceLang: "ja", TargetLang: "ko", ChunkSize: 2, Concurrency: 1, NoPreprocess: true, NoPostprocess: true, AutoGlossary: true, GlossaryRuns: 1, TranslationRetryAttempts: 1}
+	cfg := Config{Provider: mode, APIKey: "test-key", BaseURL: server.URL + "/v1", Model: "test-model", InputPath: writeSyntheticSRT(t, dir), OutputPath: filepath.Join(dir, "out.srt"), SourceLang: "ja", TargetLang: "ko", ChunkSize: 2, Concurrency: 1, NoPreprocess: true, NoPostprocess: true, AutoGlossary: true, WindowedGlossary: true, GlossaryRuns: 1, TranslationRetryAttempts: 1}
 	result, err := RunTranslation(context.Background(), cfg)
 	if err != nil || result.Status != TranslationStatusFailure {
 		t.Fatalf("translation %+v %v", result, err)

@@ -120,7 +120,7 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	if err := cfg.validateModel(); err != nil {
 		return RepairResult{}, fmt.Errorf("invalid recovery model settings: %w", err)
 	}
-	var glossaryMapping map[string]string
+	var artifact glossary.Artifact
 	if runtimeLog.GlossaryPath != "" {
 		sum, err := glossary.ChecksumFile(runtimeLog.GlossaryPath)
 		if err != nil {
@@ -129,12 +129,14 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		if sum != logFile.GlossaryChecksum {
 			return RepairResult{}, fmt.Errorf("glossary artifact checksum mismatch: expected %s, got %s", logFile.GlossaryChecksum, sum)
 		}
-		artifact, err := glossary.LoadArtifact(runtimeLog.GlossaryPath)
+		artifact, err = glossary.LoadArtifact(runtimeLog.GlossaryPath)
 		if err != nil {
 			return RepairResult{}, err
 		}
-		glossaryMapping = glossary.Mapping(artifact.Entries)
-		logger.Info("Loaded local glossary", "count", len(glossaryMapping), "path", runtimeLog.GlossaryPath)
+		if logFile.GlossaryPromptVersion != "" && logFile.GlossaryPromptVersion != artifact.PromptVersion {
+			return RepairResult{}, fmt.Errorf("glossary version differs from saved session")
+		}
+		logger.Info("Loaded glossary", "count", len(artifact.Entries), "path", runtimeLog.GlossaryPath)
 	}
 	var nameMapping map[string]string
 	if runtimeLog.NamesPath != "" {
@@ -193,9 +195,9 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	if runtimeLog.ChunkPlan != nil {
 		tr.SetChunkPlan(*runtimeLog.ChunkPlan)
 	}
-	finalMapping := mergeMappings(glossaryMapping, nameMapping)
-	if len(finalMapping) > 0 {
-		tr.SetNamesMapping(finalMapping)
+	finalMapping, _, err := applyGlossary(tr, artifact, cfg.Provider, srcLang, tgtLang, nameMapping)
+	if err != nil {
+		return RepairResult{}, err
 	}
 
 	// 3. Repair

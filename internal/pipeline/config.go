@@ -1,11 +1,14 @@
 package pipeline
 
 import (
+	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/oukeidos/focst/internal/chunker"
+	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/localllm"
 	"github.com/oukeidos/focst/internal/metadata"
@@ -79,6 +82,9 @@ type Config struct {
 	// Generated glossary. AutoGlossary generates a new glossary before
 	// translation; GlossaryPath reuses an existing glossary artifact.
 	AutoGlossary         bool
+	WindowedGlossary     bool // Explicit legacy OpenRouter window/run options.
+	ReviewGlossary       func(context.Context, []glossary.Entry) ([]glossary.Entry, error)
+	OnGlossary           func(string)
 	GlossaryPath         string
 	SaveGlossaryPath     string
 	GlossaryArtifactsDir string
@@ -288,7 +294,7 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.APIKey) == "" {
 			return fmt.Errorf("API key is required")
 		}
-		if c.AutoGlossary || c.GlossaryPath != "" {
+		if c.WindowedGlossary {
 			return fmt.Errorf("selected feature requires openrouter or local")
 		}
 	case ProviderLocal:
@@ -335,11 +341,32 @@ func (c Config) Validate() error {
 		return fmt.Errorf("translationRetryJitter must be 0 or greater, got %s", c.TranslationRetryJitter)
 	}
 
+	if c.ReviewGlossary != nil && (!c.AutoGlossary || provider == ProviderLocal || c.WindowedGlossary) {
+		return fmt.Errorf("glossary review requires automatic cloud glossary generation")
+	}
 	if c.AutoGlossary && c.GlossaryPath != "" {
 		return fmt.Errorf("--auto-glossary and --glossary-file cannot be used together")
 	}
 	if c.SaveGlossaryPath != "" && !c.AutoGlossary {
 		return fmt.Errorf("--save-glossary requires --auto-glossary")
+	}
+	if c.SaveGlossaryPath != "" {
+		path, err := filepath.Abs(c.SaveGlossaryPath)
+		if err != nil {
+			return err
+		}
+		for _, p := range []string{c.InputPath, c.OutputPath, c.NamesPath, c.LogPath} {
+			if p == "" {
+				continue
+			}
+			other, err := filepath.Abs(p)
+			if err != nil {
+				return err
+			}
+			if path == other {
+				return fmt.Errorf("save-glossary must use a separate path from the input, output, dictionary and log")
+			}
+		}
 	}
 	if c.GlossaryRuns <= 0 {
 		return fmt.Errorf("glossaryRuns must be greater than 0, got %d", c.GlossaryRuns)

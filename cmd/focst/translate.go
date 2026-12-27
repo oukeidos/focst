@@ -40,6 +40,7 @@ type translateOptions struct {
 	logFilePath                 string
 	namesPath                   string
 	autoGlossary                bool
+	reviewGlossary              bool
 	saveGlossaryPath            string
 	glossaryFilePath            string
 	glossaryArtifactsDir        string
@@ -70,6 +71,19 @@ func applyTranslationLimits(cmd *cobra.Command, opts *translateOptions, cfg *pip
 		cfg.Concurrency = max(1, cfg.Concurrency)
 	} else if flagChanged(cmd, "concurrency") || cfg.Concurrency == 0 {
 		cfg.Concurrency = opts.concurrency
+	}
+}
+
+func applyGlossaryOptions(cmd *cobra.Command, opts *translateOptions, cfg *pipeline.Config) {
+	cfg.SaveGlossaryPath = opts.saveGlossaryPath
+	cfg.GlossaryPath = opts.glossaryFilePath
+	cfg.WindowedGlossary = windowedGlossary(cmd, cfg.Provider)
+	cfg.AutoGlossary = opts.autoGlossary
+	if !flagChanged(cmd, "auto-glossary") {
+		cfg.AutoGlossary = cfg.Provider != pipeline.ProviderLocal && cfg.GlossaryPath == ""
+	}
+	if opts.reviewGlossary {
+		cfg.ReviewGlossary = reviewGlossary
 	}
 }
 
@@ -111,12 +125,13 @@ func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite output file without asking")
 	cmd.Flags().StringVar(&opts.logFilePath, "log-file", "", "Path to save machine-readable JSONL logs")
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Path to character name mapping JSON file")
-	cmd.Flags().BoolVar(&opts.autoGlossary, "auto-glossary", false, "Generate and use a glossary for this translation")
+	cmd.Flags().BoolVar(&opts.autoGlossary, "auto-glossary", false, "Generate a glossary (on by default in cloud modes, off in local mode). Use --auto-glossary=false to skip")
+	cmd.Flags().BoolVar(&opts.reviewGlossary, "review-glossary", false, "Review, edit or remove cloud glossary entries before translating")
 	cmd.Flags().StringVar(&opts.saveGlossaryPath, "save-glossary", "", "Path to save the generated glossary JSON")
 	cmd.Flags().StringVar(&opts.glossaryFilePath, "glossary-file", "", "Path to an existing glossary JSON file to use")
-	cmd.Flags().StringVar(&opts.glossaryArtifactsDir, "glossary-artifacts", "", "Directory for glossary debug artifacts")
-	cmd.Flags().IntVar(&opts.glossaryRuns, "glossary-runs", 3, "Number of glossary extraction runs per glossary window")
-	cmd.Flags().IntVar(&opts.glossaryWindowChunks, "glossary-window-chunks", 3, "Number of translation chunks per glossary extraction window")
+	cmd.Flags().StringVar(&opts.glossaryArtifactsDir, "glossary-artifacts", "", "Use windowed extraction and save debug artifacts here")
+	cmd.Flags().IntVar(&opts.glossaryRuns, "glossary-runs", 3, "Use windowed extraction with this many runs per window")
+	cmd.Flags().IntVar(&opts.glossaryWindowChunks, "glossary-window-chunks", 3, "Use windowed extraction with this many chunks per window")
 	cmd.Flags().BoolVar(&opts.detectResidue, "detect-residue", true, "Check translated cues offline for untranslated text (use --detect-residue=false to disable)")
 	cmd.Flags().BoolVar(&opts.repairResidue, "repair-residue", false, "Detect and repair selected source-script residue after translation")
 	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "auto", "Unicode scripts to scan for source residue, comma-separated, or auto")
@@ -198,9 +213,10 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.TargetLang = opts.targetLangCode
 	cfg.NamesMapping = nameMapping
 	cfg.NamesPath = opts.namesPath
-	cfg.AutoGlossary = opts.autoGlossary
-	cfg.SaveGlossaryPath = opts.saveGlossaryPath
-	cfg.GlossaryPath = opts.glossaryFilePath
+	applyGlossaryOptions(cmd, opts, &cfg)
+	if opts.reviewGlossary && !isTerminal(int(os.Stdin.Fd())) {
+		return fmt.Errorf("--review-glossary requires an interactive terminal")
+	}
 	cfg.GlossaryArtifactsDir = opts.glossaryArtifactsDir
 	cfg.GlossaryRuns = opts.glossaryRuns
 	cfg.GlossaryWindowChunks = opts.glossaryWindowChunks

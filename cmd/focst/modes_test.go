@@ -114,7 +114,7 @@ func TestRejectOptionsBeforeAuth(t *testing.T) {
 	for _, tc := range [][]string{
 		{"--mode", "gemini", "--thinking-level", "none"}, {"--mode", "gemini", "--model", "gemini-4-carbon", "--thinking-level", "xhigh"},
 		{"--mode", "local", "--thinking-level", "low"}, {"--mode", "openrouter", "--thinking-level", "high"},
-		{"--mode="}, {"--mode", "typo"}, {"--mode", "openai", "--auto-glossary"}, {"--llama-server-mode", "start"}, {"--mode", "local", "--source-echo"}, {"--mode", "openrouter", "--no-prompt-cpl"}, {"--mode", "local", "--reasoning-effort", "high"}, {"--mode", "local", "--env-only"}, {"--post-polish"}, {"--auto-phrase-anchors"},
+		{"--mode="}, {"--mode", "typo"}, {"--mode", "openai", "--glossary-runs=2"}, {"--llama-server-mode", "start"}, {"--mode", "local", "--source-echo"}, {"--mode", "openrouter", "--no-prompt-cpl"}, {"--mode", "local", "--reasoning-effort", "high"}, {"--mode", "local", "--env-only"}, {"--post-polish"}, {"--auto-phrase-anchors"},
 	} {
 		for _, prefix := range [][]string{nil, {"translate"}} {
 			args := append(prefix, "in.srt", filepath.Join(dir, "out.srt"))
@@ -211,13 +211,15 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 		{"gemini-helium", ""},
 	}
 	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockAPITransport(func(r *http.Request) (*http.Response, error) {
-		i := int(calls.Add(1)) - 1
+		n := int(calls.Add(1)) - 1
+		i := n / 2
 		if i >= len(cases) || !strings.HasSuffix(r.URL.Path, "/models/"+cases[i].model+":generateContent") {
 			return nil, fmt.Errorf("unexpected model %s", r.URL.Path)
 		}
 		var body struct {
-			Contents         []struct{ Parts []struct{ Text string } }
-			GenerationConfig map[string]json.RawMessage
+			SystemInstruction struct{ Parts []struct{ Text string } }
+			Contents          []struct{ Parts []struct{ Text string } }
+			GenerationConfig  map[string]json.RawMessage
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			return nil, err
@@ -236,6 +238,16 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 			t.Errorf("request %d: thinkingConfig = %s, want level %q", i, raw, cases[i].level)
 		}
 		req := body.Contents[0].Parts[0].Text
+		if n%2 == 0 {
+			if !strings.HasPrefix(req, "Japanese subtitles in order,") || body.GenerationConfig["responseJsonSchema"] != nil || body.GenerationConfig["responseMimeType"] != nil {
+				t.Errorf("expected plain text glossary, got %s", req)
+			}
+			payload := `{"candidates":[{"content":{"role":"model","parts":[{"text":"{\"source\":\"Hello\",\"target\":\"안녕\"}"}]},"finishReason":"STOP"}]}`
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload)), Request: r}, nil
+		}
+		if !strings.Contains(body.SystemInstruction.Parts[0].Text, `"target": "안녕"`) {
+			t.Error("missing per-chunk glossary")
+		}
 		if !strings.Contains(req, `"source_text":"Hello\nworld"`) || strings.Contains(req, `"lines"`) {
 			t.Errorf("wrong request %s", req)
 		}
@@ -272,7 +284,7 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 			t.Fatal(string(data), err)
 		}
 	}
-	if int(calls.Load()) != len(cases) {
+	if int(calls.Load()) != 2*len(cases) {
 		t.Fatal("unexpected Gemini request count")
 	}
 }
@@ -442,11 +454,21 @@ func TestDirectOpenAITranslationAndRepair(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			return nil, err
 		}
+		if n == 1 {
+			if req.Model != "gpt-6-luna" || req.Max != 16384 || req.Reasoning.Effort != "high" || req.Text.Format.Type != "" || len(req.Tools) != 0 || !strings.HasPrefix(req.Input[1].Content, "Japanese subtitles in order,") {
+				t.Errorf("incorrect glossary request %+v", req)
+			}
+			resp := `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"source\":\"君\",\"target\":\"너\"}"}]}]}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(resp)), Header: make(http.Header), Request: r}, nil
+		}
+		if !strings.Contains(req.Input[0].Content, `"target": "너"`) {
+			t.Error("missing glossary on translation or resume")
+		}
 		if req.Model != "gpt-6-luna" || req.Max != 16384 || len(req.Tools) != 0 || req.Reasoning.Effort != "high" || len(req.Input) != 2 || req.Input[0].Role != "system" || req.Input[1].Role != "user" || !strings.Contains(req.Input[0].Content, "Keep each line to 16 characters") || !strings.Contains(req.Input[1].Content, `"source_text":"君は？\n私？"`) || !req.Text.Format.Strict || req.Text.Format.Type != "json_schema" || strings.Contains(string(req.Text.Format.Schema), "source_text") {
 			t.Errorf("incorrect request: %+v", req)
 		}
 		resp := `{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"translations\":[{\"id\":1,\"text\":\"넌?\\n내가?\"}]}"}]}],"usage":{"input_tokens":120,"output_tokens":40,"total_tokens":160,"input_tokens_details":{"cached_tokens":40},"output_tokens_details":{"reasoning_tokens":12}}}`
-		if n == 1 {
+		if n == 2 {
 			resp = strings.Replace(resp, "completed", "incomplete", 1)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(resp)), Header: make(http.Header), Request: r}, nil
@@ -465,7 +487,7 @@ func TestDirectOpenAITranslationAndRepair(t *testing.T) {
 	}
 	mustCLI(t, "repair", path, "--env-only", "--force-repair")
 	data, err := os.ReadFile(output)
-	if err != nil || !strings.Contains(string(data), "넌?\n내가?") || calls.Load() != 2 {
+	if err != nil || !strings.Contains(string(data), "넌?\n내가?") || calls.Load() != 3 {
 		t.Fatal(err, string(data), calls.Load())
 	}
 }

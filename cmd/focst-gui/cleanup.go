@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/residue"
 )
 
@@ -155,6 +156,9 @@ func (a *focstApp) showCleanupReport() {
 	}
 	body := caption(b.String())
 	header := stack(4, bold(r.Counts()), caption("Matches can include names and intentional quotations. Review changes in context."), widget.NewSeparator())
+	if j.glossary == pipeline.GlossaryFallback {
+		header.Add(caption(j.glossary))
+	}
 	w.SetContent(container.NewPadded(container.NewBorder(header, nil, nil, nil, container.NewVScroll(body))))
 	w.Resize(fyne.NewSize(540, 440))
 	w.Show()

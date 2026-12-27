@@ -17,6 +17,8 @@ import (
 )
 
 func (c *AppConfig) loadOptions(p fyne.Preferences) {
+	c.CloudGlossary = p.BoolWithFallback("CloudGlossary", true)
+	c.ReviewGlossary = p.Bool("ReviewGlossary")
 	c.CleanupMode = p.String("CleanupMode")
 	if c.CleanupMode != cleanupOff && c.CleanupMode != cleanupRepair {
 		c.CleanupMode = cleanupDetect
@@ -40,6 +42,8 @@ func (c *AppConfig) loadOptions(p fyne.Preferences) {
 }
 
 func (c AppConfig) saveOptions(p fyne.Preferences) {
+	p.SetBool("CloudGlossary", c.CloudGlossary)
+	p.SetBool("ReviewGlossary", c.ReviewGlossary)
 	p.SetString("CleanupMode", c.CleanupMode)
 	p.SetString("CleanupScripts", c.CleanupScripts)
 	p.SetBool("SaveCleanupReport", c.SaveCleanupReport)
@@ -53,6 +57,7 @@ func (c AppConfig) saveOptions(p fyne.Preferences) {
 }
 
 func (c AppConfig) applyAdvanced(cfg *pipeline.Config) {
+	cfg.AutoGlossary = cfg.Provider != pipeline.ProviderLocal && c.CloudGlossary
 	cfg.DetectResidue = c.CleanupMode != cleanupOff
 	cfg.RepairResidue = c.CleanupMode == cleanupRepair
 	cfg.ResidueScripts = c.CleanupScripts
@@ -223,10 +228,12 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 			}
 		}
 	}
+	glossarySection, resetGlossary := a.glossarySettings(&resetting)
 	cleanupSection, resetCleanup := a.cleanupSettings(p, &resetting)
 	reset := smallButton("Reset defaults", func() {
 		resetting = true
 		resetCleanup()
+		resetGlossary()
 		target.SetText("100")
 		context.SetText("5")
 		for _, e := range []*settingEntry{lo, hi, attempts, timeout} {
@@ -243,7 +250,7 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 		resetting = false
 		a.saveConfig()
 	})
-	body := stack(6, container.NewBorder(nil, nil, bold("Chunking"), aware),
+	body := stack(6, glossarySection, widget.NewSeparator(), container.NewBorder(nil, nil, bold("Chunking"), aware),
 		columns(labeled("Target cues per chunk", target), labeled("Context cues per side", context)),
 		columns(labeled("Minimum cues", lo), labeled("Maximum cues", hi)), hint, ctx.message, widget.NewSeparator(), bold("Translation requests"),
 		columns(labeled("Max attempts per chunk", attempts), labeled("Request timeout · seconds", timeout)), tries.message, seconds.message, caption("Attempts include the first request. The timeout restarts on each attempt."), widget.NewSeparator(), bold("Subtitle processing"),

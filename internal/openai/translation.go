@@ -31,7 +31,7 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 	if err != nil {
 		return nil, err
 	}
-	out, err := c.completeJSON(ctx, c.prompt, string(raw), "subtitle_translation", translation.CloudSchema(), c.maxTokens)
+	out, err := c.complete(ctx, c.prompt+data.Glossary, string(raw), "subtitle_translation", translation.CloudSchema(), c.maxTokens)
 	if err != nil {
 		if out != nil {
 			return &translation.ResponseData{Usage: out.Usage}, err
@@ -41,18 +41,24 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 	return translation.DecodeResponse(out.Content, out.Usage)
 }
 
-func (c *TranslationClient) CompleteJSONWithOptions(ctx context.Context, system, user string, schema map[string]any, opts translation.TextCompletionOptions) (*translation.TextCompletion, error) {
-	return c.completeJSON(ctx, system, user, "subtitle_cleanup", schema, opts.MaxTokens)
+func (c *TranslationClient) CompleteText(ctx context.Context, system, user string, limit int) (*translation.TextCompletion, error) {
+	return c.complete(ctx, system, user, "", nil, limit)
 }
 
-func (c *TranslationClient) completeJSON(ctx context.Context, system, user, name string, schema map[string]any, limit int) (*translation.TextCompletion, error) {
+func (c *TranslationClient) CompleteJSONWithOptions(ctx context.Context, system, user string, schema map[string]any, opts translation.TextCompletionOptions) (*translation.TextCompletion, error) {
+	return c.complete(ctx, system, user, "subtitle_cleanup", schema, opts.MaxTokens)
+}
+
+func (c *TranslationClient) complete(ctx context.Context, system, user, name string, schema map[string]any, limit int) (*translation.TextCompletion, error) {
 	req := RequestData{
 		Input: []InputItem{
 			{Type: "message", Role: "system", Content: system},
 			{Type: "message", Role: "user", Content: user},
 		},
-		Text:            &TextOptions{Format: &ResponseFormat{Type: "json_schema", Name: name, Strict: true, Schema: schema}},
 		MaxOutputTokens: limit,
+	}
+	if schema != nil {
+		req.Text = &TextOptions{Format: &ResponseFormat{Type: "json_schema", Name: name, Strict: true, Schema: schema}}
 	}
 	if c.effort != "" {
 		req.Reasoning = &ReasoningOptions{Effort: c.effort}

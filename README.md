@@ -321,7 +321,22 @@ All translation modes choose chunk boundaries locally using punctuation,
 cue timing and continuation marks. No model requests are used for splitting.
 Use `--no-sentence-aware-chunks` for fixed chunks. Name mappings take precedence over glossary entries.
 
+**Automatic glossary is on by default for OpenRouter, Google and OpenAI.**
+Each new translation sends the full preprocessed subtitle text in one extra
+request to the selected translation model, using the same reasoning and output
+limits. This adds time and may incur additional charges. Each chunk receives
+only the source and target terms found in its target cues, without cue numbers
+or explanations. The model can adapt the terms to context.
+
+- In **Settings → Advanced → Cloud glossary**, turn off **Automatic glossary** to skip the extra request. The CLI equivalent is `--auto-glossary=false`.
+- **Review before translation** is off by default. Enable it or pass `--review-glossary` in an interactive terminal to edit translations, exclude terms or skip the glossary for that job. Canceling review stops the job.
+- If the request fails, times out or returns no usable data, FoCST warns you and continues translating without a glossary. A normal `NONE` response means no terms were needed. Resume uses the original glossary without another request.
+- Use `--save-glossary FILE` to retain a generated glossary or `--glossary-file FILE` to reuse one without generating a new one. Cloud glossaries can be shared between cloud providers for the same language pair.
+- Local glossary generation remains opt-in and uses its own windowed extraction. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` options on OpenRouter also select the previous windowed method.
+
 ```bash
+focst input.srt output.srt --auto-glossary=false
+focst input.srt output.srt --preset luna --review-glossary
 focst glossary extract input.srt terms.json --mode local
 focst input.srt output.srt --mode local --glossary-file terms.json
 focst input.srt output.srt --mode openrouter --auto-glossary --save-glossary terms.json
@@ -426,7 +441,7 @@ Language behavior:
 
 - API usage is billed by the providers (Gemini/OpenAI/OpenRouter).
 - Rate limits and quotas are enforced by providers and may cause retries or failures.
-- CLI translation stats and GUI **Job details** show provider-reported input, output, reasoning and cached tokens. Throughput divides provider token counts by full run time, including server preparation and retries. Credential prompts and overwrite confirmations are excluded.
+- CLI translation stats and GUI **Job details** show provider-reported input, output, reasoning and cached tokens. Throughput divides provider token counts by full run time, including server preparation and retries. Credential prompts, overwrite confirmations and time spent reviewing the glossary are excluded.
 - Known direct models use estimated standard text prices from [OpenAI](https://developers.openai.com/api/docs/pricing) and [Google](https://aistudio.google.com/docs/pricing), including cached input. OpenRouter costs are reported totals, subtotals when some requests omit cost, or unavailable. Local translation has no cloud API charge. Missing usage, discounts and service tiers can affect the final bill.
 
 ## Troubleshooting / FAQ

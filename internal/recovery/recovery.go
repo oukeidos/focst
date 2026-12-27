@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/oukeidos/focst/internal/chunker"
 	"github.com/oukeidos/focst/internal/files"
+	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/openrouter"
 )
@@ -102,7 +103,7 @@ func (log *SessionLog) Validate() error {
 	switch log.Provider {
 	case "openrouter", "local":
 	case "openai", "gemini":
-		if log.GlossaryPath != "" {
+		if log.GlossaryPath != "" && log.GlossaryPromptVersion != glossary.CloudPromptVersion {
 			return fmt.Errorf("invalid %s recovery settings", log.Provider)
 		}
 	default:

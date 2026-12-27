@@ -41,34 +41,10 @@ func requestSettings(cfg Config) *recovery.RequestSettings {
 	}
 }
 
-// TextClient also supports plain text glossary extraction.
-type TextClient interface {
-	translation.Translator
-	translation.TextCompleter
-	residue.JSONCompleter
-}
-
-func OpenTextClient(ctx context.Context, cfg Config) (TextClient, func(), error) {
-	switch cfg.Provider {
-	case ProviderOpenRouter:
-		return NewOpenRouterClient(cfg), func() {}, nil
-	case ProviderLocal:
-		server, cleanup, err := ensureLlamaServer(ctx, cfg, cfg.BaseURL, cfg.Model)
-		if err != nil {
-			return nil, nil, err
-		}
-		client := localllm.NewClient(server.BaseURL, cfg.Model)
-		client.SetMaxTokens(cfg.MaxTokens)
-		client.SetTranslationTimeout(cfg.TranslationTimeout)
-		return client, func() { cleanupLlamaServer(cleanup) }, nil
-	default:
-		return nil, nil, fmt.Errorf("this operation requires --mode openrouter or local")
-	}
-}
-
-// SubtitleClient handles both translation and targeted cleanup on the same provider.
+// SubtitleClient uses the same provider and model for all translation passes.
 type SubtitleClient interface {
 	translation.Translator
+	translation.TextCompleter
 	residue.JSONCompleter
 }
 
@@ -86,8 +62,19 @@ func OpenSubtitleClient(ctx context.Context, cfg Config) (SubtitleClient, func()
 		return g, func() { g.Close() }, nil
 	case ProviderOpenAI:
 		return openai.NewTranslationClient(cfg.APIKey, cfg.Model, cfg.ReasoningEffort, cfg.MaxTokens), func() {}, nil
+	case ProviderOpenRouter:
+		return NewOpenRouterClient(cfg), func() {}, nil
+	case ProviderLocal:
+		server, cleanup, err := ensureLlamaServer(ctx, cfg, cfg.BaseURL, cfg.Model)
+		if err != nil {
+			return nil, nil, err
+		}
+		client := localllm.NewClient(server.BaseURL, cfg.Model)
+		client.SetMaxTokens(cfg.MaxTokens)
+		client.SetTranslationTimeout(cfg.TranslationTimeout)
+		return client, func() { cleanupLlamaServer(cleanup) }, nil
 	default:
-		return OpenTextClient(ctx, cfg)
+		return nil, nil, fmt.Errorf("unsupported translation provider")
 	}
 }
 

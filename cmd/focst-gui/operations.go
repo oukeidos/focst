@@ -157,6 +157,9 @@ func (a *focstApp) startTranslation(input string) {
 	cfg.OutputPath = srt.GenerateOutputPath(input, language.Languages[c.TargetLang].Code)
 	cfg.SourceLang, cfg.TargetLang = c.SourceLang, c.TargetLang
 	c.applyAdvanced(&cfg)
+	if cfg.AutoGlossary && c.ReviewGlossary {
+		cfg.ReviewGlossary = a.reviewGlossary
+	}
 	cfg.NoPreprocess, cfg.NoLangPreprocess = c.NoPreprocess, c.NoLangPreprocess
 	cfg.NoPostprocess, cfg.NoLangPostprocess = c.NoPostprocess, c.NoLangPostprocess
 	cfg.NamesMapping = maps.Clone(c.NamesMapping)
@@ -214,6 +217,9 @@ func (a *focstApp) startRepair(path string) {
 	if plan.Destination != recovery.ResolveOutputPath(path, log.OutputPath) {
 		extra += "\nSave separately as " + filepath.Base(plan.Destination)
 	}
+	if log.GlossaryPath != "" {
+		extra += "\nReuse saved glossary"
+	}
 	if log.ResidueScripts != "" {
 		if log.ResidueDetectOnly {
 			extra += "\nSource text check · offline"
@@ -265,6 +271,14 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 	a.job = j
 	a.display(StateProcessing)
 	cfg.LlamaManager = a.servers
+	cfg.OnGlossary = func(phase string) {
+		a.safeDo("translation.glossary", func() {
+			if a.job == j && a.state == StateProcessing && !a.closing {
+				j.phase = phase
+				a.drawProgress()
+			}
+		})
+	}
 	cfg.OnCleanup = func(done, total int) {
 		a.safeDo("translation.cleanup", func() {
 			if a.job != j || a.state != StateProcessing || a.closing {
@@ -282,6 +296,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			if a.job != j || a.state != StateProcessing || a.closing {
 				return
 			}
+			j.phase = ""
 			j.observe(p)
 			a.drawProgress()
 		})
@@ -314,6 +329,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			j.elapsed, j.load = result.Timing.Elapsed, result.Timing.ServerPreparation
 			j.usage = result.Usage
 			j.cleanup = result.Cleanup
+			j.glossary = result.GlossaryStatus
 			if result.TotalChunks > 0 {
 				j.total = result.TotalChunks
 			}
@@ -322,7 +338,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 				j.output = result.OutputPath
 			}
 			state := stateForTranslationResult(result)
-			if err != nil {
+			if err != nil && err != context.Canceled {
 				j.problem = err.Error()
 				if state != StatePartialSuccess {
 					logger.Error("Job failed", "error", err)
@@ -331,7 +347,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 					logger.Warn("Partial translation", "remaining", result.FailedChunks, "error", err)
 				}
 			}
-			if canceled && state != StateSuccess {
+			if (canceled || err == context.Canceled) && state != StateSuccess {
 				state = StateCanceled
 			}
 			if state == StateSuccess {
