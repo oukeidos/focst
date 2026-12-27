@@ -120,6 +120,9 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 
 	if err == nil || shouldPrintRepairStats(result) {
 		printRepairStatsFunc(cfg.Provider, result.Usage, result.Timing, result.Model)
+		if result.Cleanup != nil {
+			fmt.Println(result.Cleanup.Details(cfg.Provider, result.Model))
+		}
 	}
 	if err != nil && ctx.Err() != nil {
 		logger.Warn("Repair canceled", "error", err)

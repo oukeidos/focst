@@ -72,6 +72,25 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	// The SDK fills defaults in place; each worker needs its own config/content.
 	config := c.config
 	config.ResponseJsonSchema = translation.CloudSchema()
+	out, err := c.completeJSON(ctx, string(requestJSON), config)
+	if err != nil {
+		if out != nil {
+			return &translation.ResponseData{Usage: out.Usage}, err
+		}
+		return nil, err
+	}
+	return translation.DecodeResponse(out.Content, out.Usage)
+}
+
+func (c *Client) CompleteJSONWithOptions(ctx context.Context, system, user string, schema map[string]any, opts translation.TextCompletionOptions) (*translation.TextCompletion, error) {
+	config := c.config
+	config.SystemInstruction = &genai.Content{Parts: []*genai.Part{{Text: system}}}
+	config.ResponseJsonSchema = schema
+	config.MaxOutputTokens = int32(opts.MaxTokens)
+	return c.completeJSON(ctx, user, config)
+}
+
+func (c *Client) completeJSON(ctx context.Context, user string, config genai.GenerateContentConfig) (*translation.TextCompletion, error) {
 	if c.thinkingLevel != "" {
 		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: c.thinkingLevel}
 	}
@@ -79,7 +98,7 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 		instruction := *config.SystemInstruction
 		config.SystemInstruction = &instruction
 	}
-	resp, err := c.client.Models.GenerateContent(ctx, c.model, genai.Text(string(requestJSON)), &config)
+	resp, err := c.client.Models.GenerateContent(ctx, c.model, genai.Text(user), &config)
 	if err != nil {
 		return nil, classifyGeminiError(err)
 	}
@@ -98,9 +117,9 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	usage.EstimatedUSD = usage.EstimateUSD("gemini", c.model)
 	text, err := extractResponseText(resp)
 	if err != nil {
-		return &translation.ResponseData{Usage: usage}, apperrors.Validation(err)
+		return &translation.TextCompletion{Usage: usage}, apperrors.Validation(err)
 	}
-	return translation.DecodeResponse(text, usage)
+	return &translation.TextCompletion{Content: text, Usage: usage}, nil
 }
 
 func extractResponseText(resp *genai.GenerateContentResponse) (string, error) {

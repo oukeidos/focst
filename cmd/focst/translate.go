@@ -45,6 +45,7 @@ type translateOptions struct {
 	glossaryArtifactsDir        string
 	glossaryRuns                int
 	glossaryWindowChunks        int
+	detectResidue               bool
 	repairResidue               bool
 	residueScripts              string
 	saveResidueCandidatesPath   string
@@ -116,10 +117,11 @@ func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().StringVar(&opts.glossaryArtifactsDir, "glossary-artifacts", "", "Directory for glossary debug artifacts")
 	cmd.Flags().IntVar(&opts.glossaryRuns, "glossary-runs", 3, "Number of glossary extraction runs per glossary window")
 	cmd.Flags().IntVar(&opts.glossaryWindowChunks, "glossary-window-chunks", 3, "Number of translation chunks per glossary extraction window")
+	cmd.Flags().BoolVar(&opts.detectResidue, "detect-residue", true, "Check translated cues offline for untranslated text (use --detect-residue=false to disable)")
 	cmd.Flags().BoolVar(&opts.repairResidue, "repair-residue", false, "Detect and repair selected source-script residue after translation")
-	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "", "Unicode scripts to scan for source residue, comma-separated, or auto")
+	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "auto", "Unicode scripts to scan for source residue, comma-separated, or auto")
 	cmd.Flags().StringVar(&opts.saveResidueCandidatesPath, "save-residue-candidates", "", "Path to save detected residue candidates JSON")
-	cmd.Flags().StringVar(&opts.residueReportPath, "residue-report", "", "Path to save a residue repair Markdown report")
+	cmd.Flags().StringVar(&opts.residueReportPath, "residue-report", "", "Path to save the residue check or repair Markdown report")
 	cmd.Flags().BoolVar(&opts.noPreprocess, "no-preprocess", false, "Disable all preprocessing (bracket removal, symbol filtering)")
 	cmd.Flags().BoolVar(&opts.noLangPreprocess, "no-lang-preprocess", false, "Disable language-specific preprocessing only")
 	cmd.Flags().BoolVar(&opts.noPostprocess, "no-postprocess", false, "Disable all post-processing (punctuation, timing correction)")
@@ -202,6 +204,10 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.GlossaryArtifactsDir = opts.glossaryArtifactsDir
 	cfg.GlossaryRuns = opts.glossaryRuns
 	cfg.GlossaryWindowChunks = opts.glossaryWindowChunks
+	if !opts.detectResidue && (opts.repairResidue || flagChanged(cmd, "residue-scripts")) {
+		return fmt.Errorf("cannot combine --detect-residue=false with repair or writing system selection")
+	}
+	cfg.DetectResidue = opts.detectResidue
 	cfg.RepairResidue = opts.repairResidue
 	cfg.ResidueScripts = opts.residueScripts
 	cfg.SaveResidueCandidatesPath = opts.saveResidueCandidatesPath
@@ -238,6 +244,9 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 
 	// Always print stats (even on partial success)
 	printStats(cfg.Provider, result.Usage, result.Timing, cfg.Model)
+	if result.Cleanup != nil {
+		fmt.Println(result.Cleanup.Details(cfg.Provider, cfg.Model))
+	}
 
 	if err != nil {
 		if ctx.Err() != nil {

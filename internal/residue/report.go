@@ -26,6 +26,13 @@ func MarkdownReport(artifact Artifact, repairs []RepairRecord) string {
 	fmt.Fprintf(&b, "- Selected scripts: `%s`\n", strings.Join(artifact.Config.SelectedScripts, ", "))
 	fmt.Fprintf(&b, "- Candidates: `%d`\n", len(artifact.Candidates))
 	if repairs != nil {
+		fixed := 0
+		for _, row := range repairs {
+			if row.Status == "accepted" {
+				fixed++
+			}
+		}
+		fmt.Fprintf(&b, "- Fixed: %d\n- Left: %d\n", fixed, len(artifact.Candidates)-fixed)
 		fmt.Fprintf(&b, "- Repair records: `%d`\n", len(repairs))
 	}
 	b.WriteString("\n")
@@ -88,7 +95,7 @@ func MarkdownReport(artifact Artifact, repairs []RepairRecord) string {
 }
 
 func escapeMD(input string) string {
-	input = strings.ReplaceAll(input, "\n", " ")
+	input = strings.ReplaceAll(input, "\n", "<br>")
 	input = strings.ReplaceAll(input, "|", "\\|")
 	return strings.TrimSpace(input)
 }

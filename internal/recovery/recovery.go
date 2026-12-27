@@ -35,6 +35,7 @@ type RequestSettings struct {
 
 // SessionLog stores the state of a translation session for later repair.
 type SessionLog struct {
+	ResidueDetectOnly bool   `json:"residue_detect_only,omitempty"`
 	ResidueScripts    string `json:"residue_scripts,omitempty"`
 	ResidueCandidates string `json:"residue_candidates,omitempty"`
 	ResidueReport     string `json:"residue_report,omitempty"`
@@ -107,8 +108,8 @@ func (log *SessionLog) Validate() error {
 	default:
 		return fmt.Errorf("unknown recovery provider %q", log.Provider)
 	}
-	if log.ResidueScripts != "" && log.Provider != "openrouter" && log.Provider != "local" {
-		return fmt.Errorf("residue repair requires OpenRouter or Local")
+	if log.ResidueDetectOnly && log.ResidueScripts == "" {
+		return fmt.Errorf("missing residue scripts for detection")
 	}
 	for _, path := range []string{log.ResidueReport, log.ResidueCandidates} {
 		if path != "" && (log.ResidueScripts == "" || !filepath.IsLocal(path) || filepath.Clean(path) == ".") {

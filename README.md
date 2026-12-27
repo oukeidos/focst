@@ -177,6 +177,9 @@ Use **Stop & save** during translation. Once saved, choose **Resume** or drop th
 - Set the target chunk size (1–200 cues) and context on each side (0–20). Sentence-aware mode adjusts boundaries offline. Empty minimum and maximum fields use the target minus and plus 10, bounded to 1–200. Turn it off for fixed chunks.
 - **Max attempts per chunk** includes the first request. Leave it empty for 3 attempts or enter 1 to disable retries. **Request timeout** applies to each attempt in all four modes. Enter seconds or leave it empty (or zero) for no time limit.
 - Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab immediately.
+- **Source text cleanup** defaults to **Detect only** with **Automatic** writing systems. Select **Custom…** for a comma-separated list of Unicode scripts such as `Hiragana, Katakana, Han`. **Off** skips the check.
+- **Detect and repair** sends one extra request per matching cue to the selected translation model. Each request includes neighboring cues. The local route uses the selected local server. Cloud requests can incur charges.
+- Click the cleanup counts on the completion screen to review changes. **Save cleanup report** also writes a Markdown report beside the subtitle with a `.cleanup.md` suffix. Reports contain source and translated text. Job details include cleanup time, token usage and cost within the run totals.
 
 ### Output and Overwrite Policy
 
@@ -320,14 +323,27 @@ Use `--no-sentence-aware-chunks` for fixed chunks. Name mappings take precedence
 focst glossary extract input.srt terms.json --mode local
 focst input.srt output.srt --mode local --glossary-file terms.json
 focst input.srt output.srt --mode openrouter --auto-glossary --save-glossary terms.json
+focst input.srt output.srt --detect-residue --residue-report check.md
+focst input.srt output.srt --detect-residue=false
 focst input.srt output.srt --mode local --repair-residue --residue-scripts auto
+focst residue repair input.srt output.srt fixed.srt --mode openai --residue-scripts auto
 focst residue detect input.srt output.srt --residue-scripts hiragana,katakana
 focst names cast.json --service openrouter --title "Example" --source ja --target ko
 ```
 
-`residue detect` and `scripts` run offline. `residue repair` can correct selected
-rows using OpenRouter or Local. This check works best when the two writing
-systems differ. Review the results, especially for names.
+New translations run `--detect-residue` by default. The offline check only
+flags matching source text. Use `--residue-scripts auto` (the default) or
+select writing systems with `--residue-scripts Hiragana,Katakana`. Use
+`--save-residue-candidates candidates.json` for machine-readable results.
+`residue detect` and `scripts` also run offline.
+
+`--repair-residue` and standalone `residue repair` support all four modes.
+Only fully translated jobs run the final check. Repairs use the request timeout
+and make one attempt per candidate. Invalid corrections leave the cue unchanged.
+Checks cover the cue ID, source echo, selected scripts, protected names, line
+breaks and speaker markers. Review names and intentional quotations, especially
+when the languages share a writing system. The check cannot guarantee semantic
+accuracy or consistent wording across cues.
 
 ### Common Options
 
@@ -377,7 +393,7 @@ random jitter and caps the total delay at 60 seconds. Use
   - `basename_recovery_<UUID>.json`
 - `focst repair <session_log.json>` retries only failed chunks using the recorded timeout and retry settings. An explicit `--translation-timeout` overrides the saved timeout for repair.
 - A verified partial subtitle is updated in place. If another job took its filename before the first successful chunk, FoCST chooses a separate filename. If completed cues were edited or the v8 log lacks a checksum, review the file first. Confirm in the GUI or pass `--reuse-output` to merge those cues into a separate copy. Use `--force-repair` to translate every chunk again.
-- Jobs started with residue repair repeat the final check after all chunks succeed. This can incur additional API charges. Requested reports stay under the recovery directory. A path outside it is reduced to its filename, and occupied names get a suffix.
+- Resumed jobs use the original cleanup mode after all chunks succeed. Only automatic repair can incur additional cleanup charges. Requested reports stay under the recovery directory. A path outside it is reduced to its filename, and occupied names get a suffix.
 - Keep relative paths to the input, output, dictionary and glossary intact. If a generated glossary was unsaved, a temporary `*.glossary.json` beside the log is needed for repair and is removed on success.
 - Both front ends restore the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
 - This release uses v8 logs. Resume v4–v7 jobs with the version that created them or start a fresh translation. FoCST leaves unsupported logs untouched. The GUI and CLI accept v8 logs from all four modes. If a GUI job used an in-memory name mapping, select the same dictionary in the GUI or use `focst repair SESSION.json --names DICTIONARY.json`.

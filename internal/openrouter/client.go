@@ -305,13 +305,16 @@ func (c *Client) CompleteJSONWithOptions(ctx context.Context, systemPrompt, user
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, apperrors.Validation(fmt.Errorf("failed to decode OpenRouter JSON response: %w", err))
 	}
+	out := &translation.TextCompletion{Usage: usageMetadata(completion.Usage)}
 	if len(completion.Choices) == 0 {
-		return nil, apperrors.Validation(fmt.Errorf("OpenRouter JSON response had no choices"))
+		return out, apperrors.Validation(fmt.Errorf("JSON response had no choices"))
 	}
-	return &translation.TextCompletion{
-		Content: completion.Choices[0].Message.Content,
-		Usage:   usageMetadata(completion.Usage),
-	}, nil
+	choice := completion.Choices[0]
+	if reason := choice.FinishReason; reason != "" && reason != "stop" {
+		return out, apperrors.Validation(fmt.Errorf("incomplete JSON response (%s)", reason))
+	}
+	out.Content = choice.Message.Content
+	return out, nil
 }
 
 type chatCompletionRequest struct {

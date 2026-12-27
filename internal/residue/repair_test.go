@@ -133,3 +133,38 @@ func TestRepairRecordsRequestError(t *testing.T) {
 		t.Fatalf("expected error record, got %#v", result.Records)
 	}
 }
+
+func TestCleanupPreservesDialogue(t *testing.T) {
+	source := []srt.Segment{{ID: 1, Lines: []string{"名前は丸です", "はい"}}}
+	target := []srt.Segment{{ID: 1, Lines: []string{"- 이름은 丸입니다", "- 네"}}}
+	artifact, err := Detect(source, target, DetectOptions{ScriptSpec: "han"})
+	if err != nil || len(artifact.Candidates) != 1 || artifact.Candidates[0].SourceText != "名前は丸です\nはい" {
+		t.Fatal(artifact, err)
+	}
+	for _, tc := range []struct {
+		proposed string
+		accept   bool
+	}{
+		{`- 이름은 마루입니다\n- 네`, true},
+		{`- 이름은 마루입니다 - 네`, false},
+		{`- 이름은 마루입니다\n- 아니요`, false},
+		{`이름은 마루입니다\n- 네`, false},
+		{`- 네\n- 이름은 마루입니다`, false},
+		{`- 이름은 마루입니다\n\n- 네`, false},
+	} {
+		client := &fakeRepairClient{content: fmt.Sprintf(`{"id":1,"source_text":"名前は丸です\nはい","text":"%s"}`, tc.proposed)}
+		result, err := Repair(context.Background(), client, source, target, artifact, RepairOptions{})
+		if err != nil || len(result.Records) != 1 || (result.Records[0].Status == "accepted") != tc.accept || result.Usage.TotalTokenCount != 15 {
+			t.Fatalf("%s: %+v %v", tc.proposed, result, err)
+		}
+		want := "- 이름은 丸입니다"
+		if tc.accept {
+			want = "- 이름은 마루입니다"
+		}
+		for _, rows := range [][]srt.Segment{result.Segments, Apply(target, result.Records)} {
+			if len(rows[0].Lines) != 2 || rows[0].Lines[0] != want || rows[0].Lines[1] != "- 네" {
+				t.Error(rows)
+			}
+		}
+	}
+}

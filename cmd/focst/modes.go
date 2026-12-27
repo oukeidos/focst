@@ -215,7 +215,7 @@ func flagModes(name string) string {
 		return "openrouter/openai"
 	case "prompt-cpl":
 		return "openrouter/gemini/openai"
-	case "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
+	case "auto-glossary", "save-glossary", "glossary-file":
 		return "openrouter/local"
 	case "allow-env", "env-only":
 		return "gemini/openrouter/openai"
@@ -339,7 +339,7 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 	if err := checkFlags(cmd, mode); err != nil {
 		return cfg, err
 	}
-	if (mode == pipeline.ProviderGemini || mode == pipeline.ProviderOpenAI) && cmd.Parent() != nil && (cmd.Parent().Name() == "glossary" || cmd.Parent().Name() == "residue") {
+	if (mode == pipeline.ProviderGemini || mode == pipeline.ProviderOpenAI) && cmd.Parent() != nil && cmd.Parent().Name() == "glossary" {
 		return cfg, fmt.Errorf("choose --mode openrouter or local for this operation")
 	}
 	cfg.Provider = mode

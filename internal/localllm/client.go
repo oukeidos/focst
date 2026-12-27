@@ -270,17 +270,16 @@ func (c *Client) CompleteJSONWithOptions(ctx context.Context, systemPrompt, user
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, apperrors.Validation(fmt.Errorf("failed to decode local LLM JSON response: %w", err))
 	}
+	out := &translation.TextCompletion{Usage: translation.UsageMetadata{PromptTokenCount: completion.Usage.PromptTokens, CandidatesTokenCount: completion.Usage.CompletionTokens, TotalTokenCount: completion.Usage.TotalTokens}}
 	if len(completion.Choices) == 0 {
-		return nil, apperrors.Validation(fmt.Errorf("local LLM JSON response had no choices"))
+		return out, apperrors.Validation(fmt.Errorf("JSON response had no choices"))
 	}
-	return &translation.TextCompletion{
-		Content: completion.Choices[0].Message.Content,
-		Usage: translation.UsageMetadata{
-			PromptTokenCount:     completion.Usage.PromptTokens,
-			CandidatesTokenCount: completion.Usage.CompletionTokens,
-			TotalTokenCount:      completion.Usage.TotalTokens,
-		},
-	}, nil
+	choice := completion.Choices[0]
+	if reason := choice.FinishReason; reason != "" && reason != "stop" {
+		return out, apperrors.Validation(fmt.Errorf("incomplete JSON response (%s)", reason))
+	}
+	out.Content = choice.Message.Content
+	return out, nil
 }
 
 func exactIDSchema(target []translation.SegmentData) map[string]any {

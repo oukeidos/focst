@@ -23,6 +23,7 @@ import (
 )
 
 type homeView struct {
+	report                               *widget.Button
 	body, foot                           *fyne.Container
 	orbit                                *orbitView
 	model, action, settings, more, fresh *widget.Button
@@ -31,6 +32,8 @@ type homeView struct {
 }
 
 type jobView struct {
+	cleanup                                      *pipeline.CleanupResult
+	phase                                        string
 	model, provider, input, output, log, problem string
 	started                                      time.Time
 	elapsed, load                                time.Duration
@@ -84,6 +87,7 @@ func (a *focstApp) setupUI() {
 			a.display(StateIdle)
 		}
 	})
+	h.report = smallButton("", a.showCleanupReport)
 	h.name = widget.NewLabel("")
 	h.info = widget.NewLabel("")
 	for _, l := range []*widget.Label{h.name, h.info} {
@@ -93,7 +97,7 @@ func (a *focstApp) setupUI() {
 	h.info.Importance = widget.MediumImportance
 	head := container.NewStack(container.NewCenter(h.model), container.NewHBox(layout.NewSpacer(), h.settings))
 	h.foot = container.NewHBox(layout.NewSpacer(), h.fresh, h.action, layout.NewSpacer(), h.more)
-	h.body = container.NewVBox(layout.NewSpacer(), container.NewCenter(h.orbit), h.name, h.info, layout.NewSpacer())
+	h.body = container.NewVBox(layout.NewSpacer(), container.NewCenter(h.orbit), h.name, h.info, h.report, layout.NewSpacer())
 	body := container.NewBorder(head, h.foot, nil, nil, h.body)
 	a.window.SetContent(container.NewPadded(body))
 	a.display(StateIdle)
@@ -241,6 +245,7 @@ func (a *focstApp) display(state AppState) {
 	o := h.orbit
 	o.frame = orbitFrame{state: state}
 	h.more.Hide()
+	h.report.Hide()
 	h.fresh.Hide()
 	h.action.Importance = widget.LowImportance
 	h.action.Refresh()
@@ -292,6 +297,10 @@ func (a *focstApp) display(state AppState) {
 	case StateSuccess:
 		o.frame.progress = 1
 		h.name.SetText(filepath.Base(j.output))
+		if r := j.cleanup; r != nil {
+			h.report.SetText(r.Counts() + "  ›")
+			h.report.Show()
+		}
 		h.info.SetText(clockLabel(j.elapsed) + "   ·   " + j.cost())
 	case StateCanceled:
 		h.name.SetText("Stopped")
@@ -343,6 +352,12 @@ func (a *focstApp) drawProgress() {
 			h.action.SetText("Stop & save")
 		}
 	}
+	if j.phase != "" {
+		h.name.SetText(j.phase)
+		if !j.stopping {
+			h.action.SetText("Stop cleanup")
+		}
+	}
 	h.info.SetText(j.counter())
 	o.Refresh()
 }
@@ -386,6 +401,9 @@ func (a *focstApp) jobDetails() {
 			info += fmt.Sprintf("   ·   Cache write   %d", u.CacheWriteTokenCount)
 		}
 		info += fmt.Sprintf("\nOutput   %.2f tok/s   ·   Total   %.2f tok/s\nAveraged over the full run (%.2fs)", s.OutputRate, s.TotalRate, j.elapsed.Seconds())
+	}
+	if j.cleanup != nil {
+		info += "\n\n" + j.cleanup.Details(j.provider, j.model)
 	}
 	for _, x := range []string{j.input, j.output, j.log, j.problem} {
 		if x != "" {

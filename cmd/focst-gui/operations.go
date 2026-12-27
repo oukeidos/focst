@@ -215,7 +215,11 @@ func (a *focstApp) startRepair(path string) {
 		extra += "\nSave separately as " + filepath.Base(plan.Destination)
 	}
 	if log.ResidueScripts != "" {
-		extra += "\nResidue checks may send additional requests."
+		if log.ResidueDetectOnly {
+			extra += "\nSource text check · offline"
+		} else {
+			extra += "\nSource text cleanup may send additional requests."
+		}
 		for _, name := range []string{log.ResidueCandidates, log.ResidueReport} {
 			if name != "" {
 				if dest, e := recovery.ArtifactOutput(path, name); e == nil {
@@ -261,6 +265,18 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 	a.job = j
 	a.display(StateProcessing)
 	cfg.LlamaManager = a.servers
+	cfg.OnCleanup = func(done, total int) {
+		a.safeDo("translation.cleanup", func() {
+			if a.job != j || a.state != StateProcessing || a.closing {
+				return
+			}
+			j.phase = "Checking source text"
+			if total > 0 {
+				j.phase = fmt.Sprintf("Fixing source text · %d of %d", done+1, total)
+			}
+			a.drawProgress()
+		})
+	}
 	cfg.OnProgress = func(p translator.TranslationProgress) {
 		a.safeDo("translation.progress", func() {
 			if a.job != j || a.state != StateProcessing || a.closing {
@@ -282,7 +298,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 		if log != nil {
 			r, e := pipeline.RunRepair(ctx, cfg)
 			err = e
-			result = pipeline.TranslationResult{Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
+			result = pipeline.TranslationResult{Cleanup: r.Cleanup, Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
 			if err != nil {
 				result.RecoveryLogPath = cfg.LogPath
 			}
@@ -297,6 +313,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			}
 			j.elapsed, j.load = result.Timing.Elapsed, result.Timing.ServerPreparation
 			j.usage = result.Usage
+			j.cleanup = result.Cleanup
 			if result.TotalChunks > 0 {
 				j.total = result.TotalChunks
 			}

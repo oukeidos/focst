@@ -31,13 +31,28 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 	if err != nil {
 		return nil, err
 	}
+	out, err := c.completeJSON(ctx, c.prompt, string(raw), "subtitle_translation", translation.CloudSchema(), c.maxTokens)
+	if err != nil {
+		if out != nil {
+			return &translation.ResponseData{Usage: out.Usage}, err
+		}
+		return nil, err
+	}
+	return translation.DecodeResponse(out.Content, out.Usage)
+}
+
+func (c *TranslationClient) CompleteJSONWithOptions(ctx context.Context, system, user string, schema map[string]any, opts translation.TextCompletionOptions) (*translation.TextCompletion, error) {
+	return c.completeJSON(ctx, system, user, "subtitle_cleanup", schema, opts.MaxTokens)
+}
+
+func (c *TranslationClient) completeJSON(ctx context.Context, system, user, name string, schema map[string]any, limit int) (*translation.TextCompletion, error) {
 	req := RequestData{
 		Input: []InputItem{
-			{Type: "message", Role: "system", Content: c.prompt},
-			{Type: "message", Role: "user", Content: string(raw)},
+			{Type: "message", Role: "system", Content: system},
+			{Type: "message", Role: "user", Content: user},
 		},
-		Text:            &TextOptions{Format: &ResponseFormat{Type: "json_schema", Name: "subtitle_translation", Strict: true, Schema: translation.CloudSchema()}},
-		MaxOutputTokens: c.maxTokens,
+		Text:            &TextOptions{Format: &ResponseFormat{Type: "json_schema", Name: name, Strict: true, Schema: schema}},
+		MaxOutputTokens: limit,
 	}
 	if c.effort != "" {
 		req.Reasoning = &ReasoningOptions{Effort: c.effort}
@@ -55,8 +70,8 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 		usage.ReasoningTokenCount = u.OutputDetails.ReasoningTokens
 	}
 	usage.EstimatedUSD = usage.EstimateUSD("openai", c.client.GetModelID())
-	invalid := func(msg string) (*translation.ResponseData, error) {
-		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("invalid OpenAI translation: %s", msg))
+	invalid := func(msg string) (*translation.TextCompletion, error) {
+		return &translation.TextCompletion{Usage: usage}, apperrors.Validation(fmt.Errorf("invalid OpenAI translation: %s", msg))
 	}
 	if resp.Status != "completed" || resp.IncompleteDetails != nil {
 		reason := resp.Status
@@ -82,5 +97,5 @@ func (c *TranslationClient) Translate(ctx context.Context, data translation.Requ
 			}
 		}
 	}
-	return translation.DecodeResponse(text.String(), usage)
+	return &translation.TextCompletion{Content: text.String(), Usage: usage}, nil
 }

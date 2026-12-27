@@ -10,7 +10,7 @@ import (
 
 const (
 	ArtifactVersion        = 1
-	PromptVersion          = "source-residue-repair-v1"
+	PromptVersion          = "source-residue-repair-v2"
 	AutoScripts            = "auto"
 	DefaultRepairMaxTokens = 1024
 	DefaultTemperature     = 0.0
@@ -32,6 +32,8 @@ type RepairOptions struct {
 	Model               string
 	BaseURL             string
 	MaxTokens           int
+	Timeout             time.Duration
+	OnProgress          func(done, total int)
 	ProtectedRenderings map[string]string
 }
 
@@ -83,6 +85,7 @@ type Candidate struct {
 }
 
 type RepairResult struct {
+	Requests int
 	Segments []srt.Segment
 	Records  []RepairRecord
 	Usage    translation.UsageMetadata

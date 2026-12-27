@@ -73,7 +73,7 @@ func newResidueRepairCmd() *cobra.Command {
 	opts := residueOptions{}
 	cmd := &cobra.Command{
 		Use:   "repair <source.srt> <translated.srt> <repaired.srt>",
-		Short: "Repair detected source-script residue with OpenRouter or llama.cpp",
+		Short: "Repair detected source-script residue with the selected translation provider",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 3 {
 				_ = cmd.Usage()
@@ -221,6 +221,9 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 	if !confirmed {
 		return nil
 	}
+	if opts.translationTimeout < 0 {
+		return fmt.Errorf("--translation-timeout must be non-negative")
+	}
 	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
 	if err == nil {
 		err = authorize(&cfg, &opts.modeOptions)
@@ -232,10 +235,12 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 	defer stop()
 	cfg.TranslationTimeout = opts.translationTimeout
 	cfg.MaxTokens = opts.maxTokens
-	if err := cfg.LlamaServer.ValidateCapacity(1, cfg.MaxTokens); err != nil {
-		return err
+	if cfg.Provider == pipeline.ProviderLocal {
+		if err := cfg.LlamaServer.ValidateCapacity(1, cfg.MaxTokens); err != nil {
+			return err
+		}
 	}
-	client, closeClient, err := pipeline.OpenTextClient(ctx, cfg)
+	client, closeClient, err := pipeline.OpenSubtitleClient(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -255,12 +260,23 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 		Model:               cfg.Model,
 		BaseURL:             cfg.BaseURL,
 		MaxTokens:           opts.maxTokens,
+		Timeout:             opts.translationTimeout,
 		ProtectedRenderings: protected,
 	})
 	printStats(cfg.Provider, result.Usage, translation.Timing{Elapsed: time.Since(started)}, cfg.Model)
 	if err != nil {
 		return err
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	fixed := 0
+	for _, r := range result.Records {
+		if r.Status == "accepted" {
+			fixed++
+		}
+	}
+	fmt.Printf("%d detected · %d fixed · %d left\n", len(artifact.Candidates), fixed, len(artifact.Candidates)-fixed)
 	if err := srt.Save(args[2], result.Segments); err != nil {
 		return fmt.Errorf("failed to save repaired output file: %w", err)
 	}

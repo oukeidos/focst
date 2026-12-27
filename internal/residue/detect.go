@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/srt"
-	"github.com/oukeidos/focst/internal/translation"
 )
 
 func DetectFiles(opts DetectOptions) (Artifact, []srt.Segment, []srt.Segment, error) {
@@ -77,8 +76,8 @@ func Detect(sourceSegments, translatedSegments []srt.Segment, opts DetectOptions
 	}
 	for i, source := range sourceSegments {
 		target := translatedSegments[i]
-		sourceText := translation.SourceTextFromLines(source.Lines)
-		targetText := translation.SourceTextFromLines(target.Lines)
+		sourceText := strings.Join(source.Lines, "\n")
+		targetText := strings.Join(target.Lines, "\n")
 		filteredSource := FilterSelectedScripts(sourceText, scripts)
 		filteredTarget := FilterSelectedScripts(targetText, scripts)
 		if filteredTarget == "" || filteredSource == "" {
@@ -120,7 +119,7 @@ func allSegmentText(segments []srt.Segment) string {
 		if b.Len() > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(translation.SourceTextFromLines(segment.Lines))
+		b.WriteString(strings.Join(segment.Lines, "\n"))
 	}
 	return b.String()
 }

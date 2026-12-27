@@ -10,6 +10,7 @@ import (
 	"github.com/oukeidos/focst/internal/localllm"
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/openrouter"
+	"github.com/oukeidos/focst/internal/residue"
 	"github.com/oukeidos/focst/internal/translator"
 )
 
@@ -84,9 +85,10 @@ type Config struct {
 	GlossaryRuns         int
 	GlossaryWindowChunks int
 
-	// Optional source residue repair. This is a narrow cleanup pass that
-	// detects selected source-script residue in the translated output and asks
-	// the selected model to repair only those rows.
+	// Repair implies detection. Detection by itself never calls a model.
+	DetectResidue             bool
+	AutoResidueReport         bool
+	OnCleanup                 func(done, total int)
 	RepairResidue             bool
 	ResidueScripts            string
 	SaveResidueCandidatesPath string
@@ -286,7 +288,7 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.APIKey) == "" {
 			return fmt.Errorf("API key is required")
 		}
-		if c.AutoGlossary || c.GlossaryPath != "" || c.RepairResidue {
+		if c.AutoGlossary || c.GlossaryPath != "" {
 			return fmt.Errorf("selected feature requires openrouter or local")
 		}
 	case ProviderLocal:
@@ -345,14 +347,15 @@ func (c Config) Validate() error {
 	if c.GlossaryWindowChunks <= 0 {
 		return fmt.Errorf("glossaryWindowChunks must be greater than 0, got %d", c.GlossaryWindowChunks)
 	}
-	if c.RepairResidue && c.ResidueScripts == "" {
-		return fmt.Errorf("--repair-residue requires --residue-scripts")
-	}
-	if c.SaveResidueCandidatesPath != "" && !c.RepairResidue {
-		return fmt.Errorf("--save-residue-candidates requires --repair-residue")
-	}
-	if c.ResidueReportPath != "" && !c.RepairResidue {
-		return fmt.Errorf("--residue-report requires --repair-residue")
+	if c.DetectResidue || c.RepairResidue {
+		if _, _, err := residue.ParseScriptList(c.ResidueScripts); err != nil {
+			return err
+		}
+		if err := c.validateCleanupPaths(c.OutputPath); err != nil {
+			return err
+		}
+	} else if c.SaveResidueCandidatesPath != "" || c.ResidueReportPath != "" {
+		return fmt.Errorf("residue reports require detection or repair")
 	}
 	if (provider == ProviderLocal || provider == ProviderOpenRouter) && c.BaseURL == "" {
 		return fmt.Errorf("base URL is required")

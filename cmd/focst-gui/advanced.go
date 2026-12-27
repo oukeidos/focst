@@ -17,6 +17,12 @@ import (
 )
 
 func (c *AppConfig) loadOptions(p fyne.Preferences) {
+	c.CleanupMode = p.String("CleanupMode")
+	if c.CleanupMode != cleanupOff && c.CleanupMode != cleanupRepair {
+		c.CleanupMode = cleanupDetect
+	}
+	c.CleanupScripts = p.StringWithFallback("CleanupScripts", "auto")
+	c.SaveCleanupReport = p.Bool("SaveCleanupReport")
 	c.FixedChunks = p.Bool("FixedChunks")
 	c.MinCues = p.Int("MinCues")
 	c.MaxCues = p.Int("MaxCues")
@@ -34,6 +40,9 @@ func (c *AppConfig) loadOptions(p fyne.Preferences) {
 }
 
 func (c AppConfig) saveOptions(p fyne.Preferences) {
+	p.SetString("CleanupMode", c.CleanupMode)
+	p.SetString("CleanupScripts", c.CleanupScripts)
+	p.SetBool("SaveCleanupReport", c.SaveCleanupReport)
 	p.SetBool("FixedChunks", c.FixedChunks)
 	p.SetInt("MinCues", c.MinCues)
 	p.SetInt("MaxCues", c.MaxCues)
@@ -44,6 +53,16 @@ func (c AppConfig) saveOptions(p fyne.Preferences) {
 }
 
 func (c AppConfig) applyAdvanced(cfg *pipeline.Config) {
+	cfg.DetectResidue = c.CleanupMode != cleanupOff
+	cfg.RepairResidue = c.CleanupMode == cleanupRepair
+	cfg.ResidueScripts = c.CleanupScripts
+	if cfg.ResidueScripts == "" {
+		cfg.ResidueScripts = "auto"
+	}
+	if cfg.DetectResidue && c.SaveCleanupReport {
+		cfg.AutoResidueReport = true
+		cfg.ResidueReportPath = cfg.OutputPath + ".cleanup.md"
+	}
 	cfg.ChunkSize, cfg.ContextSize = c.ChunkSize, c.ContextSize
 	cfg.SentenceAwareChunks = !c.FixedChunks
 	if !c.FixedChunks {
@@ -204,8 +223,10 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 			}
 		}
 	}
+	cleanupSection, resetCleanup := a.cleanupSettings(p, &resetting)
 	reset := smallButton("Reset defaults", func() {
 		resetting = true
+		resetCleanup()
 		target.SetText("100")
 		context.SetText("5")
 		for _, e := range []*settingEntry{lo, hi, attempts, timeout} {
@@ -226,6 +247,6 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 		columns(labeled("Target cues per chunk", target), labeled("Context cues per side", context)),
 		columns(labeled("Minimum cues", lo), labeled("Maximum cues", hi)), hint, ctx.message, widget.NewSeparator(), bold("Translation requests"),
 		columns(labeled("Max attempts per chunk", attempts), labeled("Request timeout · seconds", timeout)), tries.message, seconds.message, caption("Attempts include the first request. The timeout restarts on each attempt."), widget.NewSeparator(), bold("Subtitle processing"),
-		columns(stack(0, pre, inset(0, 0, 22, 0, preLang)), stack(0, post, inset(0, 0, 22, 0, postLang))))
+		columns(stack(0, pre, inset(0, 0, 22, 0, preLang)), stack(0, post, inset(0, 0, 22, 0, postLang))), widget.NewSeparator(), cleanupSection)
 	return page("Advanced", reset, container.NewVScroll(body), nil)
 }

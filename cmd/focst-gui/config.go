@@ -24,6 +24,8 @@ type AppConfig struct {
 	NamesMapping map[string]string
 
 	// Advanced Settings
+	CleanupMode, CleanupScripts              string
+	SaveCleanupReport                        bool
 	ChunkSize, ContextSize, MinCues, MaxCues int
 	FixedChunks                              bool
 	Attempts, TimeoutSeconds                 int

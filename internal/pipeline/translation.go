@@ -133,7 +133,11 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			return TranslationResult{}, err
 		}
 		tr.SetChunkPlan(planned)
-		artifact, usage, err := extractGlossaryWithClient(ctx, cfg, client, segments, planned, srcLang, tgtLang)
+		glossaryClient, ok := client.(translation.TextCompleter)
+		if !ok {
+			return TranslationResult{}, fmt.Errorf("glossary extraction requires OpenRouter or local")
+		}
+		artifact, usage, err := extractGlossaryWithClient(ctx, cfg, glossaryClient, segments, planned, srcLang, tgtLang)
 		if err != nil {
 			return TranslationResult{}, err
 		}
@@ -243,16 +247,19 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 
 		outSegments := translated
 		if status == TranslationStatusSuccess {
-			var extra translation.UsageMetadata
+			var extra *CleanupResult
 			outSegments, extra, err = finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, effectiveOutputPath, finalMapping)
-			result.Usage = addUsage(result.Usage, extra)
+			result.Cleanup = extra
+			if extra != nil {
+				result.Usage = addUsage(result.Usage, extra.Usage)
+			}
 			if err != nil {
 				return result, err
 			}
 		} else {
 			logger.Info("Skipping post-processing for partial output")
-			if cfg.RepairResidue {
-				logger.Info("Skipping residue repair for partial output", "event", "residue_repair_skipped", "reason", "partial_output")
+			if cfg.DetectResidue || cfg.RepairResidue {
+				logger.Info("Skipping source text cleanup for partial output", "event", "residue_repair_skipped", "reason", "partial_output")
 			}
 		}
 
@@ -351,7 +358,8 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			TotalChunks:           totalChunks,
 			Status:                string(status),
 		}
-		if cfg.RepairResidue {
+		if cfg.DetectResidue || cfg.RepairResidue {
+			session.ResidueDetectOnly = !cfg.RepairResidue
 			session.ResidueScripts = cfg.ResidueScripts
 			session.ResidueCandidates = recovery.ArtifactName(logPath, cfg.SaveResidueCandidatesPath)
 			session.ResidueReport = recovery.ArtifactName(logPath, cfg.ResidueReportPath)
@@ -533,68 +541,15 @@ func confirmGeneratedGlossaryOverwrite(cfg Config) error {
 }
 
 // finishTranslation runs the same final passes for uninterrupted and resumed jobs.
-func finishTranslation(ctx context.Context, cfg Config, client TextClient, srcLang, tgtLang language.Language, segments, outSegments []srt.Segment, effectiveOutputPath string, finalMapping map[string]string) ([]srt.Segment, translation.UsageMetadata, error) {
-	var usage translation.UsageMetadata
+func finishTranslation(ctx context.Context, cfg Config, client residue.JSONCompleter, srcLang, tgtLang language.Language, segments, outSegments []srt.Segment, effectiveOutputPath string, finalMapping map[string]string) ([]srt.Segment, *CleanupResult, error) {
 	if !cfg.NoPostprocess {
 		logger.Info("Performing post-processing")
 		outSegments = srt.PostprocessWithOptions(outSegments, tgtLang.Code, tgtLang.DefaultCPS, !cfg.NoLangPostprocess)
 	} else {
 		logger.Info("Post-processing skipped")
 	}
-	if cfg.RepairResidue {
-		artifact, err := residue.Detect(segments, outSegments, residue.DetectOptions{
-			SourceLanguage:   srcLang,
-			TargetLanguage:   tgtLang,
-			SourcePath:       cfg.InputPath,
-			TranslatedPath:   effectiveOutputPath,
-			ScriptSpec:       cfg.ResidueScripts,
-			NoPreprocess:     true,
-			NoLangPreprocess: true,
-		})
-		if err != nil {
-			return nil, usage, fmt.Errorf("residue detection failed: %w", err)
-		}
-		if cfg.SaveResidueCandidatesPath != "" {
-			if err := residue.SaveArtifact(cfg.SaveResidueCandidatesPath, artifact); err != nil {
-				return nil, usage, err
-			}
-		}
-		var repairRecords []residue.RepairRecord
-		var repairUsage translation.UsageMetadata
-		repairStarted := time.Now()
-		if len(artifact.Candidates) > 0 {
-			repairResult, err := residue.Repair(ctx, client, segments, outSegments, artifact, residue.RepairOptions{
-				SourceLanguage:      srcLang,
-				TargetLanguage:      tgtLang,
-				Model:               cfg.Model,
-				BaseURL:             cfg.BaseURL,
-				MaxTokens:           residue.DefaultRepairMaxTokens,
-				ProtectedRenderings: finalMapping,
-			})
-			if err != nil {
-				return nil, usage, fmt.Errorf("residue repair failed: %w", err)
-			}
-			usage = repairResult.Usage
-			repairUsage = repairResult.Usage
-			outSegments = repairResult.Segments
-			repairRecords = repairResult.Records
-		}
-		if cfg.ResidueReportPath != "" {
-			if err := residue.SaveMarkdownReport(cfg.ResidueReportPath, artifact, repairRecords); err != nil {
-				return nil, usage, err
-			}
-		}
-		attrs := []any{
-			"event", "residue_repair_completed",
-			"scripts", strings.Join(artifact.Config.SelectedScripts, ","),
-			"candidates", len(artifact.Candidates),
-			"records", len(repairRecords),
-			"candidate_path", cfg.SaveResidueCandidatesPath,
-			"report_path", cfg.ResidueReportPath,
-			"duration_ms", time.Since(repairStarted).Milliseconds(),
-		}
-		attrs = append(attrs, repairUsage.LogAttrs()...)
-		logger.Info("Residue repair completed", attrs...)
+	if !cfg.DetectResidue && !cfg.RepairResidue {
+		return outSegments, nil, nil
 	}
-	return outSegments, usage, nil
+	return runCleanup(ctx, cfg, client, srcLang, tgtLang, segments, outSegments, effectiveOutputPath, finalMapping)
 }

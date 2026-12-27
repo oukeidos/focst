@@ -56,7 +56,13 @@ func Repair(ctx context.Context, client JSONCompleter, sourceSegments, translate
 		MaxTokens:   cfg.MaxTokens,
 		Temperature: &temperature,
 	}
-	for _, candidate := range artifact.Candidates {
+	for i, candidate := range artifact.Candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		if cfg.OnProgress != nil {
+			cfg.OnProgress(i, len(artifact.Candidates))
+		}
 		source, ok := sourceByID[candidate.ID]
 		if !ok {
 			result.Records = append(result.Records, RepairRecord{ID: candidate.ID, SourceText: candidate.SourceText, Before: candidate.CurrentText, Residues: candidate.Residues, Status: "rejected", Reason: "unknown_source_id"})
@@ -67,27 +73,33 @@ func Repair(ctx context.Context, client JSONCompleter, sourceSegments, translate
 			result.Records = append(result.Records, RepairRecord{ID: candidate.ID, SourceText: candidate.SourceText, Before: candidate.CurrentText, Residues: candidate.Residues, Status: "rejected", Reason: "unknown_target_id"})
 			continue
 		}
-		sourceText := translation.SourceTextFromLines(source.Lines)
-		before := translation.SourceTextFromLines(target.Lines)
+		sourceText := strings.Join(source.Lines, "\n")
+		before := strings.Join(target.Lines, "\n")
 		prompt, err := buildRepairUserPrompt(sourceSegments, out, candidate.ID, candidate.Residues, cfg.TargetLanguage.Name)
 		if err != nil {
 			result.Records = append(result.Records, RepairRecord{ID: candidate.ID, SourceText: sourceText, Before: before, Residues: candidate.Residues, Status: "error", Reason: err.Error()})
 			continue
 		}
 		started := time.Now()
-		completion, err := client.CompleteJSONWithOptions(ctx, repairSystemPrompt(), prompt, repairSchema(candidate.ID, sourceText), opts)
-		if err != nil {
-			result.Records = append(result.Records, RepairRecord{ID: candidate.ID, SourceText: sourceText, Before: before, Residues: candidate.Residues, Status: "error", Reason: err.Error(), LatencyMS: time.Since(started).Milliseconds()})
-			continue
+		requestCtx := ctx
+		cancel := func() {}
+		if cfg.Timeout > 0 {
+			requestCtx, cancel = context.WithTimeout(ctx, cfg.Timeout)
 		}
-		result.Usage = addUsage(result.Usage, completion.Usage)
-		record := RepairRecord{
-			ID:         candidate.ID,
-			SourceText: sourceText,
-			Before:     before,
-			Residues:   candidate.Residues,
-			LatencyMS:  time.Since(started).Milliseconds(),
-			Usage:      completion.Usage,
+		result.Requests++
+		completion, err := client.CompleteJSONWithOptions(requestCtx, repairSystemPrompt(), prompt, repairSchema(candidate.ID, sourceText), opts)
+		cancel()
+		record := RepairRecord{ID: candidate.ID, SourceText: sourceText, Before: before, Residues: candidate.Residues, LatencyMS: time.Since(started).Milliseconds()}
+		if completion != nil {
+			record.Usage = completion.Usage
+			result.Usage = addUsage(result.Usage, completion.Usage)
+		} else if err == nil {
+			err = fmt.Errorf("empty cleanup response")
+		}
+		if err != nil {
+			record.Status, record.Reason = "error", err.Error()
+			result.Records = append(result.Records, record)
+			continue
 		}
 		proposed, status, reason, hits := validateRepairResponse(completion.Content, candidate, sourceText, before, scripts, cfg.ProtectedRenderings)
 		record.Proposed = proposed
@@ -96,7 +108,7 @@ func Repair(ctx context.Context, client JSONCompleter, sourceSegments, translate
 		record.GuardHits = hits
 		if status == "accepted" {
 			pos := targetPosByID[candidate.ID]
-			out[pos].Lines = []string{proposed}
+			out[pos].Lines = strings.Split(proposed, "\n")
 			targetByID[candidate.ID] = out[pos]
 		}
 		result.Records = append(result.Records, record)
@@ -119,7 +131,7 @@ func Apply(translated []srt.Segment, records []RepairRecord) []srt.Segment {
 	copy(out, translated)
 	for i := range out {
 		if text, ok := accepted[out[i].ID]; ok {
-			out[i].Lines = []string{text}
+			out[i].Lines = strings.Split(text, "\n")
 		}
 	}
 	return out
@@ -185,8 +197,8 @@ func buildRepairUserPrompt(sourceSegments, translatedSegments []srt.Segment, cur
 		payload.Segments = append(payload.Segments, repairPromptSegment{
 			ID:         id,
 			Role:       roles[id],
-			SourceText: translation.SourceTextFromLines(source.Lines),
-			Text:       translation.SourceTextFromLines(target.Lines),
+			SourceText: strings.Join(source.Lines, "\n"),
+			Text:       strings.Join(target.Lines, "\n"),
 		})
 	}
 	data, err := json.MarshalIndent(payload, "", "  ")
@@ -202,6 +214,7 @@ func repairSystemPrompt() string {
 		"Use the neighboring rows only to understand context.",
 		"Do not polish style.",
 		"Do not rewrite unrelated wording.",
+		"Keep exactly the same line breaks and speaker markers in the current translation. Copy lines without residue verbatim.",
 		"Return only the corrected current row.",
 	}, "\n")
 }
@@ -244,7 +257,7 @@ func validateRepairResponse(content string, candidate Candidate, sourceText, bef
 	if err := json.Unmarshal([]byte(content), &response); err != nil {
 		return "", "rejected", "parse_failed: " + err.Error(), nil
 	}
-	proposed := strings.TrimSpace(response.Text)
+	proposed := strings.TrimSpace(strings.ReplaceAll(response.Text, "\r\n", "\n"))
 	switch {
 	case response.ID != candidate.ID:
 		return proposed, "rejected", "id_mismatch", nil
@@ -254,6 +267,9 @@ func validateRepairResponse(content string, candidate Candidate, sourceText, bef
 		return proposed, "rejected", "empty_text", nil
 	case proposed == before:
 		return proposed, "unchanged", "unchanged_text", nil
+	}
+	if !sameLayout(before, proposed, scripts) {
+		return proposed, "rejected", "line_or_speaker_changed", nil
 	}
 	if FilterSelectedScripts(proposed, scripts) != "" {
 		return proposed, "rejected", "residue_remaining", nil
@@ -300,4 +316,43 @@ func segmentPositionIndex(segments []srt.Segment) map[int]int {
 
 func addUsage(a, b translation.UsageMetadata) translation.UsageMetadata {
 	return translation.AddUsage(a, b)
+}
+
+// A correction must stay on the affected line. In dialogue, preserve the
+// speaker prefix and the text on both sides of each untranslated fragment.
+func sameLayout(before, after string, scripts []Script) bool {
+	old, next := strings.Split(before, "\n"), strings.Split(after, "\n")
+	if len(old) != len(next) || strings.ContainsAny(after, "\r\u2028\u2029") || strings.Contains(after, "\\n") {
+		return false
+	}
+	marker := func(s string) string {
+		s = strings.TrimSpace(s)
+		return s[:len(s)-len(strings.TrimLeft(s, "-–—―−•・"))]
+	}
+	for i, line := range old {
+		if strings.TrimSpace(next[i]) == "" || marker(line) != marker(next[i]) {
+			return false
+		}
+		if line == next[i] {
+			continue
+		}
+		if FilterSelectedScripts(line, scripts) == "" {
+			return false
+		}
+		if len(old) > 1 {
+			// Require the unmodified parts on this same line, in order.
+			rest := next[i]
+			for _, part := range strings.FieldsFunc(line, func(r rune) bool { return FilterSelectedScripts(string(r), scripts) != "" }) {
+				if strings.TrimSpace(part) == "" {
+					continue
+				}
+				_, tail, ok := strings.Cut(rest, part)
+				if !ok {
+					return false
+				}
+				rest = tail
+			}
+		}
+	}
+	return true
 }

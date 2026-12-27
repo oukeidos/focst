@@ -641,3 +641,25 @@ func TestLocalPresetFlagAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanupFlags(t *testing.T) {
+	isolateCLI(t)
+	for _, provider := range []string{"openrouter", "openai", "gemini", "local"} {
+		cmd := newRootCmd()
+		var opts translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &opts)
+		if !opts.detectResidue || opts.repairResidue || opts.residueScripts != "auto" {
+			t.Fatal("cleanup must default to offline detection")
+		}
+		if err := cmd.ParseFlags([]string{"--mode", provider, "--repair-residue", "--residue-scripts", "Katakana", "--residue-report", "check.md", "--save-residue-candidates", "check.json"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkFlags(cmd, provider); err != nil {
+			t.Fatal(err)
+		}
+		if !opts.repairResidue || opts.residueScripts != "Katakana" {
+			t.Fatal("cleanup flags ignored")
+		}
+	}
+}

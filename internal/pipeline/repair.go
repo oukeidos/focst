@@ -12,12 +12,14 @@ import (
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/recovery"
+	"github.com/oukeidos/focst/internal/residue"
 	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translation"
 )
 
 // RepairResult contains the result of a repair operation.
 type RepairResult struct {
+	Cleanup                   *CleanupResult
 	Timing                    translation.Timing
 	OutputPath                string
 	Status                    TranslationStatus
@@ -161,7 +163,8 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	}
 	resolvedOutputPath = output.Destination
 	cfg.ResidueScripts = logFile.ResidueScripts
-	cfg.RepairResidue = cfg.ResidueScripts != ""
+	cfg.DetectResidue = logFile.ResidueDetectOnly
+	cfg.RepairResidue = cfg.ResidueScripts != "" && !cfg.DetectResidue
 	cfg.SaveResidueCandidatesPath, err = recovery.ArtifactOutput(cfg.LogPath, logFile.ResidueCandidates)
 	if err != nil {
 		return RepairResult{}, err
@@ -170,7 +173,10 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	if err != nil {
 		return RepairResult{}, err
 	}
-	if cfg.RepairResidue {
+	if cfg.RepairResidue || cfg.DetectResidue {
+		if _, _, err := residue.ParseScriptList(cfg.ResidueScripts); err != nil {
+			return RepairResult{}, err
+		}
 		logger.Info("Resuming residue checks after translation", "scripts", cfg.ResidueScripts, "candidates", cfg.SaveResidueCandidatesPath, "report", cfg.ResidueReportPath)
 		if cfg.SaveResidueCandidatesPath == resolvedOutputPath || cfg.ResidueReportPath == resolvedOutputPath || (cfg.SaveResidueCandidatesPath != "" && cfg.SaveResidueCandidatesPath == cfg.ResidueReportPath) {
 			return RepairResult{}, fmt.Errorf("residue and subtitle outputs must be distinct")
@@ -214,7 +220,10 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		cfg.NoPostprocess, cfg.NoLangPostprocess = logFile.NoPostprocess, logFile.NoLangPostprocess
 		cfg.InputPath = runtimeLog.InputPath
 		outSegments, extra, finishErr := finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, resolvedOutputPath, finalMapping)
-		result := RepairResult{Model: cfg.Model, Usage: addUsage(tr.GetUsage(), extra), TotalChunks: logFile.TotalChunks}
+		result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), TotalChunks: logFile.TotalChunks, Cleanup: extra}
+		if extra != nil {
+			result.Usage = addUsage(result.Usage, extra.Usage)
+		}
 		if finishErr != nil {
 			return result, finishErr
 		}

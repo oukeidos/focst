@@ -41,7 +41,7 @@ func requestSettings(cfg Config) *recovery.RequestSettings {
 	}
 }
 
-// TextClient is shared by the two modes supporting glossary and residue passes.
+// TextClient also supports plain text glossary extraction.
 type TextClient interface {
 	translation.Translator
 	translation.TextCompleter
@@ -66,28 +66,35 @@ func OpenTextClient(ctx context.Context, cfg Config) (TextClient, func(), error)
 	}
 }
 
-func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language) (*translator.Translator, TextClient, func(), error) {
-	var client translation.Translator
-	var helpers TextClient
-	closeClient := func() {}
+// SubtitleClient handles both translation and targeted cleanup on the same provider.
+type SubtitleClient interface {
+	translation.Translator
+	residue.JSONCompleter
+}
+
+func OpenSubtitleClient(ctx context.Context, cfg Config) (SubtitleClient, func(), error) {
+	if err := cfg.validateModel(); err != nil {
+		return nil, nil, err
+	}
 	switch cfg.Provider {
 	case ProviderGemini:
 		g, err := gemini.NewClient(ctx, cfg.APIKey, cfg.Model, cfg.GeminiThinkingLevel)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("failed to create Gemini client: %w", err)
+			return nil, nil, fmt.Errorf("failed to create Gemini client: %w", err)
 		}
 		g.SetMaxTokens(cfg.MaxTokens)
-		client = g
-		closeClient = func() { g.Close() }
+		return g, func() { g.Close() }, nil
 	case ProviderOpenAI:
-		client = openai.NewTranslationClient(cfg.APIKey, cfg.Model, cfg.ReasoningEffort, cfg.MaxTokens)
+		return openai.NewTranslationClient(cfg.APIKey, cfg.Model, cfg.ReasoningEffort, cfg.MaxTokens), func() {}, nil
 	default:
-		var err error
-		helpers, closeClient, err = OpenTextClient(ctx, cfg)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		client = helpers
+		return OpenTextClient(ctx, cfg)
+	}
+}
+
+func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language) (*translator.Translator, SubtitleClient, func(), error) {
+	client, closeClient, err := OpenSubtitleClient(ctx, cfg)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	tr, err := translator.NewTextTranslator(client, cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency, src, tgt)
 	if err != nil {
@@ -98,5 +105,5 @@ func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language)
 	tr.SetPromptCPL(cfg.PromptCPL)
 	tr.SetRequestTimeout(cfg.TranslationTimeout)
 	tr.SetRetryPolicy(translator.RetryPolicy{MaxAttempts: cfg.TranslationRetryAttempts, BaseBackoff: cfg.TranslationRetryBaseBackoff, MaxBackoff: cfg.TranslationRetryMaxBackoff, Jitter: cfg.TranslationRetryJitter})
-	return tr, helpers, closeClient, nil
+	return tr, client, closeClient, nil
 }

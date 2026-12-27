@@ -35,6 +35,7 @@ const (
 
 // TranslationResult contains structured outputs from RunTranslation.
 type TranslationResult struct {
+	Cleanup         *CleanupResult
 	Timing          translation.Timing
 	Status          TranslationStatus
 	RecoveryLogPath string

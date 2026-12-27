@@ -174,8 +174,14 @@ func (r *orbitRenderer) Objects() []fyne.CanvasObject {
 	return []fyne.CanvasObject{r.art, r.number, r.unit}
 }
 
-func (r *orbitRenderer) Destroy()           {}
-func (r *orbitRenderer) MinSize() fyne.Size { return fyne.NewSize(204, 204) }
+func (r *orbitRenderer) Destroy() {}
+func (r *orbitRenderer) MinSize() fyne.Size {
+	// Reserve room for the cleanup report without resizing the fixed window.
+	if r.frame.state == StateSuccess {
+		return fyne.NewSize(160, 160)
+	}
+	return fyne.NewSize(204, 204)
+}
 func (r *orbitRenderer) Layout(size fyne.Size) {
 	r.art.Resize(size)
 	n, u := r.number.MinSize(), r.unit.MinSize()

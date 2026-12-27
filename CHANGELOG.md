@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Added offline source text checks by default and optional cleanup across all four translation modes in the GUI and CLI. Cleanup preserves dialogue lines and reports matches, fixes, remaining cues, time and cost.
+
 - Unified local and cloud preset creation, automatic saving, duplication, renaming and deletion. The GUI shows when llama.cpp needs a restart, and the CLI accepts `--local-preset` alongside `--local-profile`.
 
 - Replaced the cloud Custom slot with New preset… in Settings. New presets start with a blank model ID. The quick menu lists built-in and named presets only.
