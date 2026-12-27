@@ -76,6 +76,9 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if saved.SubtitleProfile == nil || saved.SubtitleProfile.CPS != 12 || saved.SubtitleProfile.CPL != 16 {
+		t.Fatal(saved.SubtitleProfile)
+	}
 	if saved.ChunkPlan == nil || saved.NamesID == "" || !reflect.DeepEqual(saved.ChunkStates, []string{"failed", "pending", "pending"}) {
 		t.Fatal(saved)
 	}
@@ -119,6 +122,9 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 		l, e := recovery.LoadSessionLog(cfg.LogPath)
 		if e != nil {
 			t.Fatal(e)
+		}
+		if !reflect.DeepEqual(l.SubtitleProfile, saved.SubtitleProfile) {
+			t.Fatal("subtitle profile changed after retry", l.SubtitleProfile)
 		}
 		if len(l.FailedChunks) != 2-i || l.ChunkStates[i] != "completed" || !reflect.DeepEqual(saved.ChunkPlan, l.ChunkPlan) {
 			t.Fatalf("unexpected state %+v, %v", l, err)

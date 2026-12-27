@@ -324,7 +324,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 		if log != nil {
 			r, e := pipeline.RunRepair(ctx, cfg)
 			err = e
-			result = pipeline.TranslationResult{Cleanup: r.Cleanup, Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
+			result = pipeline.TranslationResult{SubtitleTiming: r.SubtitleTiming, Cleanup: r.Cleanup, Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
 			if err != nil {
 				result.RecoveryLogPath = cfg.LogPath
 			}
@@ -340,6 +340,9 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			j.elapsed, j.load = result.Timing.Elapsed, result.Timing.ServerPreparation
 			j.usage = result.Usage
 			j.cleanup = result.Cleanup
+			if result.SubtitleTiming != nil {
+				j.subtitleTiming = result.SubtitleTiming.Summary()
+			}
 			j.glossary = result.GlossaryStatus
 			if result.TotalChunks > 0 {
 				j.total = result.TotalChunks

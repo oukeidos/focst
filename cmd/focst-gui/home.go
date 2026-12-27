@@ -32,6 +32,7 @@ type homeView struct {
 }
 
 type jobView struct {
+	subtitleTiming                               string
 	glossary                                     string
 	cleanup                                      *pipeline.CleanupResult
 	phase                                        string
@@ -415,6 +416,9 @@ func (a *focstApp) jobDetails() {
 	}
 	if j.glossary != "" {
 		info += "\n\n" + j.glossary
+	}
+	if j.subtitleTiming != "" {
+		info += "\n\n" + j.subtitleTiming
 	}
 	if j.cleanup != nil {
 		info += "\n\n" + j.cleanup.Details(j.provider, j.model)

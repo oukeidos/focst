@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rivo/uniseg"
 	"github.com/oukeidos/focst/internal/logger"
+	"github.com/rivo/uniseg"
 )
 
 var (
@@ -31,29 +31,32 @@ func Postprocess(segments []Segment, targetLangCode string, targetCPS int) []Seg
 
 // PostprocessWithOptions performs timing correction and optional language-specific cleanup.
 func PostprocessWithOptions(segments []Segment, targetLangCode string, targetCPS int, applyLangRules bool) []Segment {
-	// 1. Punctuation Cleanup
 	if applyLangRules {
-		if targetLangCode == "ko" {
-			for i := range segments {
-				segments[i] = cleanPunctuation(segments[i])
-			}
-		} else if targetLangCode == "ja" {
-			for i := range segments {
-				segments[i] = cleanJapanesePunctuation(segments[i])
-			}
-		} else if targetLangCode == "zh-Hant" {
-			for i := range segments {
-				segments[i] = cleanTraditionalChinesePunctuation(segments[i])
-			}
-		} else if targetLangCode == "zh" || targetLangCode == "zh-Hans" {
-			for i := range segments {
-				segments[i] = cleanSimplifiedChinesePunctuation(segments[i])
-			}
-		}
+		CleanPunctuation(segments, targetLangCode)
 	}
+	ReviewTiming(segments, 0, targetCPS, true)
+	return segments
+}
 
-	// 2. Timing Correction
-	return correctTiming(segments, targetCPS)
+// CleanPunctuation runs before residue detection. Timing is a separate final
+// pass because a repair may change the length of the translated text.
+func CleanPunctuation(segments []Segment, targetLangCode string) {
+	var clean func(Segment) Segment
+	switch targetLangCode {
+	case "ko":
+		clean = cleanPunctuation
+	case "ja":
+		clean = cleanJapanesePunctuation
+	case "zh-Hant":
+		clean = cleanTraditionalChinesePunctuation
+	case "zh", "zh-Hans":
+		clean = cleanSimplifiedChinesePunctuation
+	default:
+		return
+	}
+	for i := range segments {
+		segments[i] = clean(segments[i])
+	}
 }
 
 func cleanPunctuation(seg Segment) Segment {
@@ -419,7 +422,9 @@ func isDigit(r rune) bool { return r >= '0' && r <= '9' }
 func isAlpha(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') }
 func isUpper(r rune) bool { return r >= 'A' && r <= 'Z' }
 
-func correctTiming(segments []Segment, targetCPS int) []Segment {
+// LegacyTiming is only for sessions saved before final-text timing. Preserve
+// the former floating-point rounding, extension and gap behavior on resume.
+func LegacyTiming(segments []Segment, targetCPS int) []Segment {
 	if len(segments) == 0 {
 		return segments
 	}

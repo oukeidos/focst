@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/glossary"
+	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translation"
 )
 
@@ -44,6 +45,7 @@ const (
 
 // TranslationResult contains structured outputs from RunTranslation.
 type TranslationResult struct {
+	SubtitleTiming  *srt.TimingReport
 	GlossaryStatus  string
 	Cleanup         *CleanupResult
 	Timing          translation.Timing

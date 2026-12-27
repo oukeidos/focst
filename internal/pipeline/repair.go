@@ -19,6 +19,7 @@ import (
 
 // RepairResult contains the result of a repair operation.
 type RepairResult struct {
+	SubtitleTiming            *srt.TimingReport
 	Cleanup                   *CleanupResult
 	Timing                    translation.Timing
 	OutputPath                string
@@ -165,6 +166,9 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	}
 	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
 	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
+	if profile := runtimeLog.SubtitleProfile; profile != nil {
+		tgtLang.DefaultCPL, tgtLang.DefaultCPS = profile.CPL, profile.CPS
+	}
 	output, err := recovery.PlanOutput(cfg.LogPath, logFile, cfg.ForceRepair)
 	if err != nil {
 		return RepairResult{}, err
@@ -230,10 +234,10 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 
 		cfg.NoPostprocess, cfg.NoLangPostprocess = logFile.NoPostprocess, logFile.NoLangPostprocess
 		cfg.InputPath = runtimeLog.InputPath
-		outSegments, extra, finishErr := finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, resolvedOutputPath, finalMapping)
-		result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), TotalChunks: logFile.TotalChunks, Cleanup: extra}
-		if extra != nil {
-			result.Usage = addUsage(result.Usage, extra.Usage)
+		final, finishErr := finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, resolvedOutputPath, finalMapping, runtimeLog.SubtitleProfile)
+		result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), TotalChunks: logFile.TotalChunks, Cleanup: final.cleanup, SubtitleTiming: final.timing}
+		if final.cleanup != nil {
+			result.Usage = addUsage(result.Usage, final.cleanup.Usage)
 		}
 		if finishErr != nil {
 			return result, finishErr
@@ -243,7 +247,7 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		}
 		// Use resolved output path
 		logger.Info("Saving results to output file", "path", resolvedOutputPath)
-		if err := output.Save(outSegments); err != nil {
+		if err := output.Save(final.segments); err != nil {
 			return result, fmt.Errorf("failed to save output file: %w", err)
 		}
 		logger.Info("Saved results", "path", resolvedOutputPath)

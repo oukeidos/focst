@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Subtitle timing now uses the final cleaned text and extends cues only into available gaps, by up to 500 ms. The CLI and GUI job details show remaining reading-speed issues. Older recovery logs retain their original timing behavior.
+
 - Redesigned the GUI language pickers with grouped variants, native name and code search, and guidance for conversions. Incomplete swaps keep the last saved language pair and dictionary.
 
 - Expanded the shared language list from 110 to 126 choices. The CLI accepts codes or full English names, supports regional and language variety conversions, and checks language pairs before starting a job. Existing `iw` and `zh` inputs still work.

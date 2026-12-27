@@ -17,6 +17,7 @@ import (
 	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/openrouter"
+	"github.com/oukeidos/focst/internal/srt"
 )
 
 // RequestSettings contains replayable request controls, never credentials.
@@ -34,12 +35,26 @@ type RequestSettings struct {
 	RetryJitter         time.Duration                `json:"retry_jitter_ns"`
 }
 
+// SubtitleProfile pins the effective subtitle settings for a new job. A
+// missing profile identifies an older v8 job, even after a second interruption.
+type SubtitleProfile struct {
+	Version    string             `json:"version"`
+	CPL        int                `json:"cpl"`
+	CPS        int                `json:"cps"`
+	Adaptation language.Operation `json:"adaptation,omitempty"`
+}
+
+func ProfileFor(source, target language.Language) *SubtitleProfile {
+	return &SubtitleProfile{Version: srt.TimingVersion, CPL: target.DefaultCPL, CPS: target.DefaultCPS, Adaptation: source.Adaptation(target)}
+}
+
 // SessionLog stores the state of a translation session for later repair.
 type SessionLog struct {
-	ResidueDetectOnly bool   `json:"residue_detect_only,omitempty"`
-	ResidueScripts    string `json:"residue_scripts,omitempty"`
-	ResidueCandidates string `json:"residue_candidates,omitempty"`
-	ResidueReport     string `json:"residue_report,omitempty"`
+	SubtitleProfile   *SubtitleProfile `json:"subtitle_profile,omitempty"`
+	ResidueDetectOnly bool             `json:"residue_detect_only,omitempty"`
+	ResidueScripts    string           `json:"residue_scripts,omitempty"`
+	ResidueCandidates string           `json:"residue_candidates,omitempty"`
+	ResidueReport     string           `json:"residue_report,omitempty"`
 	// Empty for older v8 jobs, "absent" before the first partial write.
 	OutputHash string `json:"output_hash,omitempty"`
 
@@ -267,6 +282,15 @@ func (log *SessionLog) Validate() error {
 	}
 	if _, ok := language.GetLanguage(log.TargetLang); !ok {
 		return fmt.Errorf("unsupported target language: %s", log.TargetLang)
+	}
+	if p := log.SubtitleProfile; p != nil {
+		src, dst, err := language.Pair(log.SourceLang, log.TargetLang)
+		if err != nil {
+			return err
+		}
+		if p.Version != srt.TimingVersion || p.CPL < 1 || p.CPS < 1 || p.Adaptation != src.Adaptation(dst) {
+			return fmt.Errorf("invalid or unsupported subtitle profile %q", p.Version)
+		}
 	}
 	if log.Model == "" {
 		return fmt.Errorf("model name is empty")

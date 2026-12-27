@@ -17,6 +17,7 @@ import (
 	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/recovery"
+	"github.com/oukeidos/focst/internal/residue"
 	"github.com/oukeidos/focst/internal/srt"
 )
 
@@ -66,15 +67,17 @@ func TestCleanupRoutes(t *testing.T) {
 				cfg.Model = "gpt-6-luna"
 				cfg.ReasoningEffort = "high"
 			}
-			if err := os.WriteFile(cfg.InputPath, []byte("1\n00:00:01,000 --> 00:00:03,000\n名前は丸です\n"), 0600); err != nil {
+			if err := os.WriteFile(cfg.InputPath, []byte("1\n00:00:01,000 --> 00:00:01,900\n名前は丸です\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			for _, mode := range []string{"off", "detect", "repair"} {
 				hits.Store(0)
 				cfg.OutputPath = filepath.Join(dir, mode+".srt")
+				cfg.NoPostprocess = mode == "off"
 				cfg.DetectResidue = mode != "off"
 				cfg.RepairResidue = mode == "repair"
 				if cfg.DetectResidue {
+					cfg.SaveResidueCandidatesPath = cfg.OutputPath + ".json"
 					cfg.ResidueReportPath = cfg.OutputPath + ".cleanup.md"
 					cfg.AutoResidueReport = true
 				}
@@ -85,6 +88,18 @@ func TestCleanupRoutes(t *testing.T) {
 				out, err := srt.Load(cfg.OutputPath)
 				if err != nil || len(out) != 1 || len(out[0].Lines) != 2 || out[0].Lines[1] != "알겠어요" {
 					t.Fatal(out, err)
+				}
+				// The repair adds one grapheme. The end time must follow the
+				// final 13-character line pair rather than the initial 12.
+				expected := map[string]string{"off": "00:00:01,900", "detect": "00:00:02,000", "repair": "00:00:02,084"}
+				if out[0].EndTime != expected[mode] || (result.SubtitleTiming == nil) != cfg.NoPostprocess {
+					t.Fatal(mode, out, result.SubtitleTiming)
+				}
+				if cfg.DetectResidue {
+					candidates, err := residue.LoadArtifact(cfg.SaveResidueCandidatesPath)
+					if err != nil || candidates.Input.TranslatedSegmentsChecksum != srt.SegmentsChecksumHex(out) || len(candidates.Candidates) != result.Cleanup.Detected-result.Cleanup.Fixed {
+						t.Fatal(mode, err, candidates)
+					}
 				}
 				want := 1
 				if cfg.RepairResidue {

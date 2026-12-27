@@ -217,7 +217,7 @@ func TestPostprocess(t *testing.T) {
 			lang: "ko",
 			cps:  12,
 			expected: []Segment{
-				{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:02,083", Lines: []string{"안녕하세요, 반갑습니다…"}}, // 13 chars / 12 = 1.083s
+				{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:02,000", Lines: []string{"안녕하세요, 반갑습니다…"}}, // 500ms extension cap
 			},
 		},
 		{
@@ -228,7 +228,7 @@ func TestPostprocess(t *testing.T) {
 			lang: "ja",
 			cps:  4,
 			expected: []Segment{
-				{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:03,250", Lines: []string{"こんにちは 元気?"}}, // 13 chars / 4 = 3.25s
+				{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:02,000", Lines: []string{"こんにちは 元気?"}}, // 500ms extension cap
 			},
 		},
 	}
@@ -246,7 +246,7 @@ func TestPostprocess(t *testing.T) {
 	}
 }
 
-func TestCorrectTiming(t *testing.T) {
+func TestLegacyTiming(t *testing.T) {
 	tests := []struct {
 		name     string
 		segments []Segment
@@ -305,7 +305,7 @@ func TestCorrectTiming(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := correctTiming(tt.segments, 12)
+			got := LegacyTiming(tt.segments, 12)
 			for i := range got {
 				if got[i].StartTime != tt.expected[i].StartTime || got[i].EndTime != tt.expected[i].EndTime {
 					t.Errorf("%s segment %d: got %s->%s, want %s->%s", tt.name, i, got[i].StartTime, got[i].EndTime, tt.expected[i].StartTime, tt.expected[i].EndTime)

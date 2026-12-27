@@ -323,3 +323,29 @@ func TestPairPromptCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestSubtitleProfileValidation(t *testing.T) {
+	l, err := LoadSessionLog("testdata/v8.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Validate(); err != nil || l.SubtitleProfile != nil {
+		t.Fatal("legacy profile changed", err)
+	}
+	p := &SubtitleProfile{Version: "grapheme-ms-v1", CPL: 16, CPS: 12}
+	l.SubtitleProfile = p
+	if err := l.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []SubtitleProfile{
+		{Version: "unknown", CPL: 16, CPS: 12},
+		{Version: p.Version, CPL: 0, CPS: 12},
+		{Version: p.Version, CPL: 16, CPS: -1},
+		{Version: p.Version, CPL: 16, CPS: 12, Adaptation: "regional adaptation"},
+	} {
+		l.SubtitleProfile = &bad
+		if l.Validate() == nil {
+			t.Error("accepted invalid profile", bad)
+		}
+	}
+}

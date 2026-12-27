@@ -263,6 +263,9 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 
 	// Always print stats (even on partial success)
 	printStats(cfg.Provider, result.Usage, result.Timing, cfg.Model)
+	if result.SubtitleTiming != nil {
+		fmt.Println(result.SubtitleTiming.Summary())
+	}
 	if result.Cleanup != nil {
 		fmt.Println(result.Cleanup.Details(cfg.Provider, cfg.Model))
 	}

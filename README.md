@@ -358,6 +358,9 @@ New translations run `--detect-residue` by default. The offline check only
 flags matching source text. Use `--residue-scripts auto` (the default) or
 select writing systems with `--residue-scripts Hiragana,Katakana`. Use
 `--save-residue-candidates candidates.json` for machine-readable results.
+For new translation jobs the saved candidates match the final subtitle after
+cleanup and timing adjustment. The cleanup report retains the before and
+after text for review.
 `residue detect` and `scripts` also run offline.
 
 `--repair-residue` and standalone `residue repair` support all four modes.
@@ -445,6 +448,18 @@ New adaptations ask the model to preserve already correct text and keep the orig
 Language-specific input cleanup applies to Japanese. Korean, Japanese and Simplified and Traditional Chinese have separate punctuation rules. Ordinary translations use the target's reading speed for timing correction when postprocessing is enabled. Line length guidance is optional for cloud models. A translated cue can contain line breaks.
 
 When reusing a dictionary or glossary, match the full language pair and direction. A dictionary for `pt` does not automatically cover `pt-BR`. Conflicting values for the same language in one dictionary row must be resolved before use.
+
+### Subtitle timing
+
+With postprocessing on, new translations measure the final text after any source text repairs. FoCST counts grapheme clusters including spaces and excludes line breaks. Each cue keeps its start. Its end can move later to meet the target reading speed or the 800 ms minimum, subject to all three limits below.
+
+- Add at most 500 ms per cue.
+- Leave 5 ms before the next cue when extending. Keep existing cuts and overlaps intact.
+- Stop extending at a total duration of 7 seconds. Longer original cues keep their end times.
+
+The CLI and **Job details** show how many cues were extended and list up to ten cue IDs still above the target speed. The checks also flag short cues, long cues, overlapping or out-of-order timestamps, and line-length or line-count issues. FoCST never cuts dialogue to meet these targets.
+
+Disable **Advanced → Postprocessing** or use `--no-postprocess` to keep the original times and punctuation. Disabling only the language-specific rules keeps timing correction active. Partial translations wait until completion for timing adjustment. Older v8 jobs without a saved subtitle profile resume with the previous timing rules.
 
 ## Security and Privacy
 

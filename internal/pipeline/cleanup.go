@@ -63,7 +63,7 @@ func (c Config) validateCleanupPaths(output string) error {
 	return nil
 }
 
-func runCleanup(ctx context.Context, cfg Config, client residue.JSONCompleter, src, tgt language.Language, source, translated []srt.Segment, output string, protect map[string]string) ([]srt.Segment, *CleanupResult, error) {
+func runCleanup(ctx context.Context, cfg Config, client residue.JSONCompleter, src, tgt language.Language, source, translated []srt.Segment, output string, protect map[string]string, legacy bool) ([]srt.Segment, *CleanupResult, error) {
 	start := time.Now()
 	r := &CleanupResult{Repair: cfg.RepairResidue}
 	defer func() { r.Elapsed = time.Since(start) }()
@@ -79,7 +79,7 @@ func runCleanup(ctx context.Context, cfg Config, client residue.JSONCompleter, s
 	}
 	r.Detected = len(artifact.Candidates)
 	r.Report.Artifact = artifact
-	if cfg.SaveResidueCandidatesPath != "" {
+	if legacy && cfg.SaveResidueCandidatesPath != "" {
 		if err := residue.SaveArtifact(cfg.SaveResidueCandidatesPath, artifact); err != nil {
 			return nil, r, err
 		}
@@ -129,4 +129,20 @@ func runCleanup(ctx context.Context, cfg Config, client residue.JSONCompleter, s
 	}
 	logger.Info("Source text cleanup completed", append(attrs, r.Usage.LogAttrs()...)...)
 	return translated, r, nil
+}
+
+// Keep the before/after report for review, but let standalone residue repair
+// consume the candidates for the actual output, including its final times.
+func saveFinalCandidates(cfg Config, src, tgt language.Language, source, translated []srt.Segment, output string, cleanup *CleanupResult) error {
+	artifact := cleanup.Report.Artifact
+	if cleanup.Fixed > 0 {
+		var err error
+		artifact, err = residue.Detect(source, translated, residue.DetectOptions{SourceLanguage: src, TargetLanguage: tgt, SourcePath: cfg.InputPath, TranslatedPath: output, ScriptSpec: cfg.ResidueScripts, NoPreprocess: true})
+		if err != nil {
+			return fmt.Errorf("final residue detection failed: %w", err)
+		}
+	} else {
+		artifact.Input.TranslatedSegmentsChecksum = srt.SegmentsChecksumHex(translated)
+	}
+	return residue.SaveArtifact(cfg.SaveResidueCandidatesPath, artifact)
 }

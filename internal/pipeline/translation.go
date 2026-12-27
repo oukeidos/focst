@@ -97,6 +97,7 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 		return TranslationResult{}, err
 	}
 	cfg.SourceLang, cfg.TargetLang = srcLang.Code, tgtLang.Code
+	profile := recovery.ProfileFor(srcLang, tgtLang)
 
 	shouldOverwrite := cfg.Overwrite
 	outputExists := false
@@ -234,11 +235,11 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 
 		outSegments := translated
 		if status == TranslationStatusSuccess {
-			var extra *CleanupResult
-			outSegments, extra, err = finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, effectiveOutputPath, finalMapping)
-			result.Cleanup = extra
-			if extra != nil {
-				result.Usage = addUsage(result.Usage, extra.Usage)
+			final, err := finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, effectiveOutputPath, finalMapping, profile)
+			outSegments = final.segments
+			result.Cleanup, result.SubtitleTiming = final.cleanup, final.timing
+			if final.cleanup != nil {
+				result.Usage = addUsage(result.Usage, final.cleanup.Usage)
 			}
 			if err != nil {
 				return result, err
@@ -311,6 +312,7 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 		}
 
 		session := &recovery.SessionLog{
+			SubtitleProfile:       profile,
 			TemporaryGlossary:     temporaryGlossary,
 			PromptCPL:             cfg.PromptCPL,
 			LogVersion:            recovery.CurrentLogVersion,
@@ -514,18 +516,45 @@ func confirmGeneratedGlossaryOverwrite(cfg Config) error {
 	return nil
 }
 
-// finishTranslation runs the same final passes for uninterrupted and resumed jobs.
-func finishTranslation(ctx context.Context, cfg Config, client residue.JSONCompleter, srcLang, tgtLang language.Language, segments, outSegments []srt.Segment, effectiveOutputPath string, finalMapping map[string]string) ([]srt.Segment, *CleanupResult, error) {
-	// New adaptations retain the source timings and punctuation. Existing
-	// translations (including Simplified/Traditional) use the original path.
-	if !cfg.NoPostprocess && srcLang.Adaptation(tgtLang) == "" {
-		logger.Info("Performing post-processing")
-		outSegments = srt.PostprocessWithOptions(outSegments, tgtLang.Code, tgtLang.DefaultCPS, !cfg.NoLangPostprocess)
-	} else {
-		logger.Info("Post-processing skipped")
+type finalOutput struct {
+	segments []srt.Segment
+	cleanup  *CleanupResult
+	timing   *srt.TimingReport
+}
+
+// finishTranslation runs only on complete translations. Partial outputs keep
+// the unadjusted times, so retries cannot accumulate extensions.
+func finishTranslation(ctx context.Context, cfg Config, client residue.JSONCompleter, src, tgt language.Language, source, translated []srt.Segment, output string, names map[string]string, profile *recovery.SubtitleProfile) (finalOutput, error) {
+	final := finalOutput{segments: translated}
+	legacy := profile == nil
+	adjust := !cfg.NoPostprocess && src.Adaptation(tgt) == ""
+	if adjust {
+		if !cfg.NoLangPostprocess {
+			srt.CleanPunctuation(translated, tgt.Code)
+		}
+		if legacy {
+			srt.LegacyTiming(translated, tgt.DefaultCPS)
+		}
 	}
-	if !cfg.DetectResidue && !cfg.RepairResidue {
-		return outSegments, nil, nil
+	if cfg.DetectResidue || cfg.RepairResidue {
+		var err error
+		final.segments, final.cleanup, err = runCleanup(ctx, cfg, client, src, tgt, source, translated, output, names, legacy)
+		if err != nil {
+			return final, err
+		}
 	}
-	return runCleanup(ctx, cfg, client, srcLang, tgtLang, segments, outSegments, effectiveOutputPath, finalMapping)
+	if legacy {
+		return final, nil
+	}
+	if !cfg.NoPostprocess {
+		report := srt.ReviewTiming(final.segments, profile.CPL, profile.CPS, adjust)
+		final.timing = &report
+		logger.Debug("Checked final subtitle timing", "extended", report.Extended, "above_cps", report.TooFast, "invalid", report.Invalid, "conflicts", report.Conflicts)
+	}
+	if final.cleanup != nil && cfg.SaveResidueCandidatesPath != "" {
+		if err := saveFinalCandidates(cfg, src, tgt, source, final.segments, output, final.cleanup); err != nil {
+			return final, err
+		}
+	}
+	return final, nil
 }
