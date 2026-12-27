@@ -134,53 +134,6 @@ func TestClient_TranslateDefaultsToNoSourceEchoSchema(t *testing.T) {
 	}
 }
 
-func TestClient_TranslateUsesSourceTextEchoSchemaWhenEnabled(t *testing.T) {
-	var got chatCompletionRequest
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/completions" {
-			t.Fatalf("unexpected path: %s", r.URL.Path)
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatalf("failed to decode request: %v", err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-					"choices": [{"message": {"role": "assistant", "content": "{\"translations\":[{\"id\":7,\"source_text\":\"alpha beta\",\"text\":\"알파 베타\"}]}"}}],
-				"usage": {"prompt_tokens": 17, "completion_tokens": 9, "total_tokens": 26}
-			}`))
-	}))
-	defer server.Close()
-
-	client := NewClientWithOptions(server.URL+"/v1", "test-model", ClientOptions{SourceEcho: true})
-	resp, err := client.Translate(context.Background(), translation.RequestData{
-		Target: []translation.SegmentData{
-			{ID: 7, SourceText: "alpha beta"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Translate failed: %v", err)
-	}
-	if len(resp.Translations) != 1 {
-		t.Fatalf("translations len = %d, want 1", len(resp.Translations))
-	}
-	if resp.Translations[0].SourceText != "alpha beta" {
-		t.Fatalf("source text = %q", resp.Translations[0].SourceText)
-	}
-
-	props := got.ResponseFormat.JSONSchema.Schema["properties"].(map[string]any)
-	translations := props["translations"].(map[string]any)
-	first := translations["items"].(map[string]any)
-	required := first["required"].([]any)
-	if !reflect.DeepEqual(required, []any{"id", "source_text", "text"}) {
-		t.Fatalf("required = %+v", required)
-	}
-	firstProps := first["properties"].(map[string]any)
-	sourceText := firstProps["source_text"].(map[string]any)
-	if sourceText["type"] != "string" {
-		t.Fatalf("source_text const schema = %+v", sourceText)
-	}
-}
-
 func TestClient_OpenRouterUsesAuthHeadersAndJSONSchema(t *testing.T) {
 	var got chatCompletionRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +274,7 @@ func TestClient_OpenRouterSendsReasoningConfig(t *testing.T) {
 	}
 }
 
-func TestClient_OpenRouterCanDisableSourceEchoSchema(t *testing.T) {
+func TestClient_OpenRouterOmitsSourceEcho(t *testing.T) {
 	var got chatCompletionRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/chat/completions" {
@@ -338,9 +291,7 @@ func TestClient_OpenRouterCanDisableSourceEchoSchema(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClientWithOptions(server.URL+"/v1", "openrouter/test-model", ClientOptions{
-		DisableSourceEcho: true,
-	})
+	client := NewClientWithOptions(server.URL+"/v1", "openrouter/test-model", ClientOptions{})
 	resp, err := client.Translate(context.Background(), translation.RequestData{
 		Target: []translation.SegmentData{
 			{ID: 7, SourceText: "alpha beta"},
@@ -363,51 +314,6 @@ func TestClient_OpenRouterCanDisableSourceEchoSchema(t *testing.T) {
 	itemProps := items["properties"].(map[string]any)
 	if _, ok := itemProps["source_text"]; ok {
 		t.Fatalf("source_text should be absent in no-echo schema: %+v", itemProps)
-	}
-}
-
-func TestClient_OpenRouterCanEnableSourceEchoSchema(t *testing.T) {
-	var got chatCompletionRequest
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/completions" {
-			t.Fatalf("unexpected path: %s", r.URL.Path)
-		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatalf("failed to decode request: %v", err)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"choices": [{"message": {"role": "assistant", "content": "{\"translations\":[{\"id\":7,\"source_text\":\"alpha beta\",\"text\":\"알파 베타\"}]}"}}],
-			"usage": {"prompt_tokens": 17, "completion_tokens": 9, "total_tokens": 26}
-		}`))
-	}))
-	defer server.Close()
-
-	client := NewClientWithOptions(server.URL+"/v1", "openrouter/test-model", ClientOptions{
-		SourceEcho: true,
-	})
-	resp, err := client.Translate(context.Background(), translation.RequestData{
-		Target: []translation.SegmentData{
-			{ID: 7, SourceText: "alpha beta"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("Translate failed: %v", err)
-	}
-	if len(resp.Translations) != 1 || resp.Translations[0].SourceText != "alpha beta" {
-		t.Fatalf("unexpected translations: %+v", resp.Translations)
-	}
-
-	props := got.ResponseFormat.JSONSchema.Schema["properties"].(map[string]any)
-	translations := props["translations"].(map[string]any)
-	items := translations["items"].(map[string]any)
-	required := items["required"].([]any)
-	if !reflect.DeepEqual(required, []any{"id", "source_text", "text"}) {
-		t.Fatalf("required = %+v", required)
-	}
-	itemProps := items["properties"].(map[string]any)
-	if sourceText := itemProps["source_text"].(map[string]any); sourceText["type"] != "string" {
-		t.Fatalf("source_text schema = %+v, want string echo field", sourceText)
 	}
 }
 

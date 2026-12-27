@@ -6,23 +6,23 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
+	"github.com/oukeidos/focst/internal/translation"
 	"github.com/oukeidos/focst/internal/translator"
 )
 
 // Mock Gemini Client
 type mockGemini struct{}
 
-func (m *mockGemini) Translate(ctx context.Context, req gemini.RequestData) (*gemini.ResponseData, error) {
+func (m *mockGemini) Translate(ctx context.Context, req translation.RequestData) (*translation.ResponseData, error) {
 	// Return a response that matches the target segments
-	resp := &gemini.ResponseData{
-		Translations: make([]gemini.TranslatedSegment, len(req.Target)),
+	resp := &translation.ResponseData{
+		Translations: make([]translation.TranslatedSegment, len(req.Target)),
 	}
 	for i, seg := range req.Target {
-		resp.Translations[i] = gemini.TranslatedSegment{
-			ID:    seg.ID,
-			Line1: "번역됨: " + strings.Join(seg.Lines, " "),
+		resp.Translations[i] = translation.TranslatedSegment{
+			ID:   seg.ID,
+			Text: "번역됨: " + seg.SourceText,
 		}
 	}
 	return resp, nil
@@ -55,7 +55,7 @@ func TestRepairToggles(t *testing.T) {
 	mockG := &mockGemini{}
 	src, _ := language.GetLanguage("ja")
 	tgt, _ := language.GetLanguage("ko")
-	tr, err := translator.NewTranslator(mockG, 10, 5, 1, false, src, tgt)
+	tr, err := translator.NewTextTranslator(mockG, 10, 5, 1, src, tgt)
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}

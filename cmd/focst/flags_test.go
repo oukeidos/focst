@@ -106,8 +106,8 @@ func TestTranslateModelDefault(t *testing.T) {
 			if flag == nil {
 				t.Fatal("model flag not found")
 			}
-			if flag.DefValue != "gemini-4-hydrogen" {
-				t.Fatalf("model default = %q, want %q", flag.DefValue, "gemini-4-hydrogen")
+			if flag.DefValue != "openai/gpt-6.2-sol" {
+				t.Fatalf("model default = %q, want %q", flag.DefValue, "openai/gpt-6.2-sol")
 			}
 		})
 	}

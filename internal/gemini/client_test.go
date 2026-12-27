@@ -7,6 +7,7 @@ import (
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/metadata"
+	"github.com/oukeidos/focst/internal/translation"
 	"io"
 	"net/http"
 	"strings"
@@ -15,25 +16,6 @@ import (
 
 	"google.golang.org/genai"
 )
-
-func TestMockPerformance(t *testing.T) {
-	// Simple test to verify our mock works as expected
-	expected := &ResponseData{
-		Translations: []TranslatedSegment{
-			{ID: 1, Line1: "안녕"},
-		},
-	}
-	mock := &MockClient{Response: expected}
-
-	resp, err := mock.Translate(context.Background(), RequestData{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if resp.Translations[0].Line1 != "안녕" {
-		t.Errorf("Expected 안녕, got %s", resp.Translations[0].Line1)
-	}
-}
 
 func TestExtractResponseText(t *testing.T) {
 	t.Run("NilResponse", func(t *testing.T) {
@@ -127,6 +109,11 @@ func TestTranslateGenAIWire(t *testing.T) {
 				if body.GenerationConfig == nil || body.GenerationConfig.ResponseMIMEType != "application/json" {
 					t.Fatal("JSON response mode missing")
 				}
+				gotSchema, err := json.Marshal(body.GenerationConfig.ResponseJsonSchema)
+				wantSchema, _ := json.Marshal(translation.CloudSchema())
+				if err != nil || string(gotSchema) != string(wantSchema) || body.GenerationConfig.MaxOutputTokens != 16000 {
+					t.Fatalf("unexpected generation config: %+v", body.GenerationConfig)
+				}
 				if body.GenerationConfig.Temperature != nil || body.GenerationConfig.ThinkingConfig != nil {
 					t.Error("expected model defaults for temperature and thinking")
 				}
@@ -136,11 +123,11 @@ func TestTranslateGenAIWire(t *testing.T) {
 				if len(body.Contents) != 1 || len(body.Contents[0].Parts) != 1 {
 					t.Fatal("request content missing")
 				}
-				var input RequestData
-				if err := json.Unmarshal([]byte(body.Contents[0].Parts[0].Text), &input); err != nil || len(input.Target) != 1 || input.Target[0].Lines[0] != "Hello" {
+				var input translation.RequestData
+				if err := json.Unmarshal([]byte(body.Contents[0].Parts[0].Text), &input); err != nil || len(input.Target) != 1 || input.Target[0].SourceText != "Hello" {
 					t.Fatalf("unexpected input: %+v, %v", input, err)
 				}
-				payload := `{"candidates":[{"content":{"parts":[{"text":"private reasoning","thought":true},{"text":"{\"translations\":[{\"id\":1,\"line1\":\"안녕\"}]}"}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"thoughtsTokenCount":30,"totalTokenCount":150}}`
+				payload := `{"candidates":[{"content":{"parts":[{"text":"private reasoning","thought":true},{"text":"{\"translations\":[{\"id\":1,\"text\":\"안녕\"}]}"}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"thoughtsTokenCount":30,"totalTokenCount":150}}`
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(payload))}, nil
 			})})
 			defer restore()
@@ -150,14 +137,15 @@ func TestTranslateGenAIWire(t *testing.T) {
 			}
 			defer client.Close()
 			client.SetSystemInstruction("Translate to Korean")
-			result, err := client.Translate(context.Background(), RequestData{Target: []SegmentData{{ID: 1, Lines: []string{"Hello"}}}})
+			client.SetMaxTokens(16000)
+			result, err := client.Translate(context.Background(), translation.RequestData{Target: []translation.SegmentData{{ID: 1, SourceText: "Hello"}}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if calls != 1 || len(result.Translations) != 1 || result.Translations[0].Line1 != "안녕" {
+			if calls != 1 || len(result.Translations) != 1 || result.Translations[0].Text != "안녕" {
 				t.Fatalf("unexpected result: %+v (calls=%d)", result, calls)
 			}
-			if result.Usage.PromptTokenCount != 100 || result.Usage.CandidatesTokenCount != 20 || result.Usage.TotalTokenCount != 150 {
+			if result.Usage.PromptTokenCount != 100 || result.Usage.CandidatesTokenCount != 20 || result.Usage.TotalTokenCount != 150 || result.Usage.ReasoningTokenCount != 30 {
 				t.Fatalf("usage lost: %+v", result.Usage)
 			}
 		})
@@ -180,7 +168,7 @@ func TestTranslateGenAIHTTPErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = client.Translate(context.Background(), RequestData{})
+			_, err = client.Translate(context.Background(), translation.RequestData{})
 			assertErrorKind(t, err, tc.kind)
 			if calls != 1 {
 				t.Fatalf("SDK duplicated application retries: %d calls", calls)
@@ -194,7 +182,7 @@ func TestTranslateGenAIHTTPErrors(t *testing.T) {
 
 func TestTranslateGenAIConcurrent(t *testing.T) {
 	restore := httpclient.SetDefaultClientForTesting(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"[]"}]}}]}`))}, nil
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"candidates":[{"content":{"parts":[{"text":"[{\"id\":1,\"text\":\"ok\"}]"}]}}]}`))}, nil
 	})})
 	defer restore()
 	client, err := NewClient(context.Background(), "test-key", "gemini-3.8-flash", "low")
@@ -207,7 +195,7 @@ func TestTranslateGenAIConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := client.Translate(context.Background(), RequestData{}); err != nil {
+			if _, err := client.Translate(context.Background(), translation.RequestData{}); err != nil {
 				t.Error(err)
 			}
 		}()

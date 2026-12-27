@@ -18,17 +18,27 @@ import (
 	"github.com/oukeidos/focst/internal/translation"
 )
 
-// normalizeText keeps the local-provider output as one subtitle text block per
-// source segment while tolerating accidental newlines in model output.
-func normalizeText(text string) []string {
-	normalized := strings.ReplaceAll(text, "\\n", " ")
-	normalized = strings.ReplaceAll(normalized, "\n", " ")
-	normalized = strings.Join(strings.Fields(normalized), " ")
-	if normalized == "" {
-		return nil
+func normalizeLines(lines ...string) []string {
+	var result []string
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		// Replace literal \n with actual newline
+		normalized := strings.ReplaceAll(line, "\\n", "\n")
+		// Split by actual newlines
+		parts := strings.Split(normalized, "\n")
+		for _, part := range parts {
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" {
+				result = append(result, trimmed)
+			}
+		}
 	}
-	return []string{normalized}
+	return result
 }
+
+const lineGuidance = "\n- Use one line for short subtitles. Use at most two lines per segment, breaking naturally or at a speaker change with a newline in 'text'."
 
 // TextSystemPrompt generates a language-specific system prompt.
 func TextSystemPrompt(sourceName, targetName string) string {
@@ -40,7 +50,7 @@ Translate the provided %s subtitle segments into %s.
 - 'target': Contains the segments you must translate.
 - Each segment has:
   - 'id': The segment ID.
-  - 'source_text': The one-line source text for that segment.
+  - 'source_text': The source text for that segment.
 - 'context_before' and 'context_after': Provided for context only. Do NOT translate them or include them in the output.
 
 2. Output Structure:
@@ -67,7 +77,7 @@ Translate the provided %s subtitle segments into %s.
 - Follow **Standard Cinematic Subtitle Punctuation** for %s.
 - Write ONLY the %s translation; do not include the %s source text.
 - Do NOT use "/" as a line-break substitute in subtitle text.`,
-		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName)
+		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName) + lineGuidance
 }
 
 // GetSystemPromptWithoutSourceEcho generates a translation prompt whose response
@@ -81,7 +91,7 @@ Translate the provided %s subtitle segments into %s.
 - 'target': Contains the segments you must translate.
 - Each segment has:
   - 'id': The segment ID.
-  - 'source_text': The one-line source text for that segment.
+  - 'source_text': The source text for that segment.
 - 'context_before' and 'context_after': Provided for context only. Do NOT translate them or include them in the output.
 
 2. Output Structure:
@@ -104,26 +114,26 @@ Translate the provided %s subtitle segments into %s.
 - Follow **Standard Cinematic Subtitle Punctuation** for %s.
 - Write ONLY the %s translation; do not include the %s source text.
 - Do NOT use "/" as a line-break substitute in subtitle text.`,
-		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName)
+		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName) + lineGuidance
 }
 
 // Translator orchestrates the translation process.
 type Translator struct {
-	client                translation.Translator
-	chunkSize             int
-	contextSize           int
-	concurrency           int
-	planOptions           chunker.PlanOptions
-	savedPlan             *chunker.ChunkPlan
-	lastPlan              chunker.ChunkPlan
-	usage                 translation.UsageMetadata
-	usageMu               sync.Mutex
-	retryPolicy           RetryPolicy
-	namesMapping          map[string]string
-	srcLang               language.Language
-	tgtLang               language.Language
-	disableSourceEcho     bool
-	geminiMode, promptCPL bool
+	client            translation.Translator
+	chunkSize         int
+	contextSize       int
+	concurrency       int
+	planOptions       chunker.PlanOptions
+	savedPlan         *chunker.ChunkPlan
+	lastPlan          chunker.ChunkPlan
+	usage             translation.UsageMetadata
+	usageMu           sync.Mutex
+	retryPolicy       RetryPolicy
+	namesMapping      map[string]string
+	srcLang           language.Language
+	tgtLang           language.Language
+	requireSourceEcho bool
+	promptCPL         bool
 }
 
 type RetryPolicy struct {
@@ -191,19 +201,20 @@ func NewTextTranslator(client translation.Translator, chunkSize, contextSize, co
 			ContextSize:         contextSize,
 			EnableSentenceAware: false,
 		},
-		srcLang:           srcLang,
-		tgtLang:           tgtLang,
-		retryPolicy:       DefaultRetryPolicy(),
-		disableSourceEcho: true,
+		srcLang:     srcLang,
+		tgtLang:     tgtLang,
+		retryPolicy: DefaultRetryPolicy(),
 	}, nil
 }
+
+func (t *Translator) SetPromptCPL(enabled bool) { t.promptCPL = enabled }
 
 func (t *Translator) SetRetryPolicy(policy RetryPolicy) {
 	t.retryPolicy = policy.Normalize()
 }
 
 func (t *Translator) SetSourceEchoRequired(required bool) {
-	t.disableSourceEcho = !required
+	t.requireSourceEcho = required
 }
 
 // SetChunkPlanning configures sentence-aware chunk planning.
@@ -259,13 +270,13 @@ type TranslationProgress struct {
 
 func (t *Translator) baseSystemPrompt() string {
 	var prompt string
-	switch {
-	case t.geminiMode:
-		prompt = GetSystemPrompt(t.srcLang.Name, t.tgtLang.Name, t.tgtLang.DefaultCPL, t.promptCPL)
-	case t.disableSourceEcho:
-		prompt = GetSystemPromptWithoutSourceEcho(t.srcLang.Name, t.tgtLang.Name)
-	default:
+	if t.requireSourceEcho {
 		prompt = TextSystemPrompt(t.srcLang.Name, t.tgtLang.Name)
+	} else {
+		prompt = GetSystemPromptWithoutSourceEcho(t.srcLang.Name, t.tgtLang.Name)
+		if t.promptCPL {
+			prompt += fmt.Sprintf("\n- Keep each line to %d characters or fewer, including spaces.", t.tgtLang.DefaultCPL)
+		}
 	}
 	// Inject Names Mapping if present
 	if len(t.namesMapping) > 0 {
@@ -621,13 +632,16 @@ func (t *Translator) prepareRequest(chunk chunker.Chunk) translation.RequestData
 	}
 }
 
+// Use exactly the same bytes for the request, llama.cpp schema and Echo check.
+func sourceText(s srt.Segment) string { return strings.Join(s.Lines, "\n") }
+
 func toSegmentData(segments []srt.Segment) []translation.SegmentData {
 	data := make([]translation.SegmentData, len(segments))
 	for i, s := range segments {
 		data[i] = translation.SegmentData{
-			ID:         s.ID,
-			Lines:      s.Lines,
-			SourceText: translation.SourceTextFromLines(s.Lines),
+			ID: s.ID,
+
+			SourceText: sourceText(s),
 		}
 	}
 	return data
@@ -665,15 +679,12 @@ func (t *Translator) mergeResults(original []srt.Segment, resp *translation.Resp
 		if !ok {
 			return nil, fmt.Errorf("missing translation for segment ID %d", orig.ID)
 		}
-		if !t.disableSourceEcho && tr.SourceText != translation.SourceTextFromLines(orig.Lines) {
+		if t.requireSourceEcho && tr.SourceText != sourceText(orig) {
 			return nil, fmt.Errorf("source echo mismatch for segment ID %d", orig.ID)
 		}
 
 		// Validation: Ensure translation is not empty if original was not empty
-		newLines := normalizeText(tr.Text)
-		if t.geminiMode {
-			newLines = tr.Lines
-		}
+		newLines := normalizeLines(tr.Text)
 		if len(newLines) == 0 && len(orig.Lines) > 0 {
 			return nil, fmt.Errorf("hallucination detected: empty translation for segment ID %d", orig.ID)
 		}

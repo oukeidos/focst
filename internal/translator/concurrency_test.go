@@ -6,32 +6,32 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 type slowMockClient struct {
-	gemini.Translator
+	translation.Translator
 }
 
 func (m *slowMockClient) SetSystemInstruction(prompt string) {}
 
-func (m *slowMockClient) Translate(ctx context.Context, req gemini.RequestData) (*gemini.ResponseData, error) {
+func (m *slowMockClient) Translate(ctx context.Context, req translation.RequestData) (*translation.ResponseData, error) {
 	// Simulate slow API call
 	time.Sleep(100 * time.Millisecond)
 
-	translations := make([]gemini.TranslatedSegment, len(req.Target))
+	translations := make([]translation.TranslatedSegment, len(req.Target))
 	for i, s := range req.Target {
-		translations[i] = gemini.TranslatedSegment{
-			ID:    s.ID,
-			Line1: "translated",
+		translations[i] = translation.TranslatedSegment{
+			ID:   s.ID,
+			Text: "translated",
 		}
 	}
 
-	return &gemini.ResponseData{
+	return &translation.ResponseData{
 		Translations: translations,
-		Usage:        gemini.UsageMetadata{},
+		Usage:        translation.UsageMetadata{},
 	}, nil
 }
 
@@ -40,7 +40,7 @@ func TestTranslator_GoroutineLimit(t *testing.T) {
 	chunkCount := 100
 
 	client := &slowMockClient{}
-	tr, err := NewTranslator(client, 1, 0, concurrency, false, language.Languages["en"], language.Languages["ko"])
+	tr, err := NewTextTranslator(client, 1, 0, concurrency, language.Languages["en"], language.Languages["ko"])
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}

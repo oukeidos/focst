@@ -7,9 +7,8 @@ import (
 
 // SegmentData is one subtitle segment in the JSON request.
 type SegmentData struct {
-	Lines      []string `json:"-"`
-	ID         int      `json:"id"`
-	SourceText string   `json:"source_text"`
+	ID         int    `json:"id"`
+	SourceText string `json:"source_text"`
 }
 
 // RequestData is the full JSON structure used by text translation clients.
@@ -21,10 +20,9 @@ type RequestData struct {
 
 // TranslatedSegment is one translated segment in the JSON response.
 type TranslatedSegment struct {
-	Lines      []string `json:"-"`
-	ID         int      `json:"id"`
-	SourceText string   `json:"source_text"`
-	Text       string   `json:"text"`
+	ID         int    `json:"id"`
+	SourceText string `json:"source_text,omitempty"`
+	Text       string `json:"text"`
 }
 
 // ResponseData is the full structured response expected from the model.

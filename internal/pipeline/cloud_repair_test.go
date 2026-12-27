@@ -29,7 +29,7 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := buildRecoveryLog(t, input, "out.srt", true)
-	log.LogVersion = 6
+	log.PromptCPL = true
 	log.Provider = "openrouter"
 	log.Model = "saved/model"
 	log.BaseURL = "https://untrusted.invalid/steal"
@@ -37,7 +37,7 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 	log.TotalChunks = 2
 	log.FailedChunks = []int{0, 1}
 	log.NoPostprocess = true
-	log.RequestSettings = &recovery.RequestSettings{Reasoning: &openrouter.ReasoningOptions{Effort: "medium"}, SourceEcho: true, RetryAttempts: 1}
+	log.RequestSettings = &recovery.RequestSettings{Reasoning: &openrouter.ReasoningOptions{Effort: "medium"}, RetryAttempts: 1}
 	logPath := writeSessionLog(t, dir, log)
 	var failSecond atomic.Bool
 	failSecond.Store(true)
@@ -65,8 +65,8 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 			t.Errorf("settings not restored: %+v", body)
 		}
 		schema, _ := json.Marshal(body.Format)
-		if !strings.Contains(string(schema), "source_text") {
-			t.Error("source echo not restored")
+		if strings.Contains(string(schema), "source_text") || !strings.Contains(body.Messages[0].Content, "Keep each line to 16 characters") {
+			t.Error("unexpected echo or missing CPL instruction")
 		}
 		var req translation.RequestData
 		if err := json.Unmarshal([]byte(body.Messages[1].Content), &req); err != nil {
@@ -82,7 +82,7 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": string(content)}}}, "usage": map[string]int{"total_tokens": 3}})
 	}))
 	defer server.Close()
-	cfg := Config{Provider: ProviderOpenRouter, LogPath: logPath, BaseURL: server.URL, APIKey: "fresh-key", Model: "current/default", OpenRouterReasoningEffort: "none"}
+	cfg := Config{Provider: ProviderOpenRouter, LogPath: logPath, BaseURL: server.URL, APIKey: "fresh-key", Model: "current/default", ReasoningEffort: "none"}
 	if _, err := RunRepair(context.Background(), cfg); err == nil {
 		t.Fatal("expected partial failure")
 	}
@@ -90,7 +90,7 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(remaining.FailedChunks) != 1 || remaining.FailedChunks[0] != 1 || remaining.Model != "saved/model" || !remaining.RequestSettings.SourceEcho {
+	if len(remaining.FailedChunks) != 1 || remaining.FailedChunks[0] != 1 || remaining.Model != "saved/model" || remaining.RequestSettings.SourceEcho || !remaining.PromptCPL {
 		t.Fatalf("progress not persisted: %+v", remaining)
 	}
 	data, err := os.ReadFile(logPath)
@@ -121,16 +121,9 @@ func TestCloudRepairRejectsAmbiguousAndLegacySettings(t *testing.T) {
 	if _, err := restoreRequestSettings(c, recovery.SessionLog{LogVersion: 5, Model: "saved"}); err == nil {
 		t.Fatal("legacy defaults silently assumed")
 	}
-	c.AllowLegacyRecovery = true
-	if _, err := restoreRequestSettings(c, recovery.SessionLog{LogVersion: 5, Model: "saved"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := restoreRequestSettings(c, recovery.SessionLog{LogVersion: 6, Model: "saved"}); err == nil {
-		t.Fatal("incomplete current log accepted")
-	}
 	c.RepairOverrides = map[string]bool{"model": true}
 	c.Model = "override"
-	got, err := restoreRequestSettings(c, recovery.SessionLog{LogVersion: 6, Model: "saved", RequestSettings: &recovery.RequestSettings{RetryAttempts: 1}})
+	got, err := restoreRequestSettings(c, recovery.SessionLog{LogVersion: recovery.CurrentLogVersion, Model: "saved", RequestSettings: &recovery.RequestSettings{RetryAttempts: 1}})
 	if err != nil || got.Model != "override" {
 		t.Fatal(got.Model, err)
 	}

@@ -21,7 +21,7 @@ import (
 )
 
 type translateOptions struct {
-	validateCPL, noPromptCPL bool
+	promptCPL bool
 	modeOptions
 	maxTokens                   int
 	translationTimeout          time.Duration
@@ -29,8 +29,6 @@ type translateOptions struct {
 	translationRetryBaseBackoff time.Duration
 	translationRetryMaxBackoff  time.Duration
 	translationRetryJitter      time.Duration
-	sourceEcho                  bool
-	noSourceEcho                bool
 	chunkSize                   int
 	contextSize                 int
 	concurrency                 int
@@ -64,7 +62,7 @@ func newTranslateCmd() *cobra.Command {
 	opts := translateOptions{}
 	cmd := &cobra.Command{
 		Use:   "translate <input.srt> <output.srt>",
-		Short: "Translate subtitle files using Gemini, OpenRouter or llama.cpp",
+		Short: "Translate subtitle files using OpenRouter, Gemini, OpenAI or llama.cpp",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 2 {
 				_ = cmd.Usage()
@@ -81,19 +79,16 @@ func newTranslateCmd() *cobra.Command {
 }
 
 func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
-	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", openrouter.DefaultMaxTokens, "Maximum generated tokens per request")
+	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", 0, "Maximum generated tokens per request (32768 cloud, 8192 local)")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
 	cmd.Flags().IntVar(&opts.translationRetryAttempts, "translation-retry-attempts", 0, "Maximum attempts per main translation chunk; 0 uses provider default")
 	cmd.Flags().DurationVar(&opts.translationRetryBaseBackoff, "translation-retry-base-delay", 0, "Base delay for main translation chunk retries; 0 uses provider default")
 	cmd.Flags().DurationVar(&opts.translationRetryMaxBackoff, "translation-retry-max-delay", 0, "Maximum delay for main translation chunk retries; 0 uses provider default")
 	cmd.Flags().DurationVar(&opts.translationRetryJitter, "translation-retry-jitter", 0, "Maximum jitter for main translation chunk retries; 0 uses provider default")
-	cmd.Flags().BoolVar(&opts.sourceEcho, "source-echo", false, "Require source_text echoes in translation responses")
-	cmd.Flags().BoolVar(&opts.noSourceEcho, "no-source-echo", false, "Omit source_text from translation responses (default; kept for compatibility)")
 	cmd.Flags().IntVar(&opts.chunkSize, "chunk-size", 100, "Number of segments per chunk")
 	cmd.Flags().IntVar(&opts.contextSize, "context-size", 5, "Number of context segments before/after")
-	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 7, "Concurrent requests (1-20, default 7 for Gemini and 1 otherwise)")
-	cmd.Flags().BoolVar(&opts.validateCPL, "retry-on-long-line", false, "Retry on excessively long lines")
-	cmd.Flags().BoolVar(&opts.noPromptCPL, "no-prompt-cpl", false, "Disable CPL constraints in the prompt")
+	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 7, "Concurrent requests (1-20, 7 for cloud, 1 for local)")
+	cmd.Flags().BoolVar(&opts.promptCPL, "prompt-cpl", false, "Ask the model to respect the target language character limit per line")
 	cmd.Flags().BoolVar(&opts.noSentenceAwareChunks, "no-sentence-aware-chunks", false, "Use exact fixed-size chunks without sentence-aware boundary planning")
 	cmd.Flags().IntVar(&opts.minChunkSize, "min-chunk-size", 0, "Minimum target chunk size for sentence-aware planning (default: chunk-size - 10)")
 	cmd.Flags().IntVar(&opts.maxChunkSize, "max-chunk-size", 0, "Maximum target chunk size for sentence-aware planning (default: chunk-size + 10)")
@@ -138,7 +133,7 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	if err != nil {
 		return err
 	}
-	if cfg.Provider != pipeline.ProviderGemini && !flagChanged(cmd, "concurrency") {
+	if cfg.Provider == pipeline.ProviderLocal && !flagChanged(cmd, "concurrency") {
 		opts.concurrency = 1
 	}
 	logLevel := logger.LevelInfo
@@ -167,12 +162,7 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 			return err
 		}
 	}
-	if opts.sourceEcho && opts.noSourceEcho {
-		return fmt.Errorf("--source-echo and --no-source-echo cannot be used together")
-	}
-
-	cfg.RetryOnLongLines = opts.validateCPL
-	cfg.NoPromptCPL = opts.noPromptCPL
+	cfg.PromptCPL = opts.promptCPL
 	cfg.InputPath = args[0]
 	cfg.OutputPath = args[1]
 	cfg.LogPath = opts.logFilePath
@@ -182,8 +172,6 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.TranslationRetryBaseBackoff = opts.translationRetryBaseBackoff
 	cfg.TranslationRetryMaxBackoff = opts.translationRetryMaxBackoff
 	cfg.TranslationRetryJitter = opts.translationRetryJitter
-	cfg.SourceEcho = opts.sourceEcho
-	cfg.DisableSourceEcho = opts.noSourceEcho
 	cfg.ChunkSize = opts.chunkSize
 	cfg.ContextSize = opts.contextSize
 	cfg.Concurrency = opts.concurrency

@@ -24,8 +24,7 @@ type AppConfig struct {
 	ChunkSize           int
 	ContextSize         int
 	Concurrency         int
-	RetryOnLongLines    bool
-	NoPromptCPL         bool
+	PromptCPL           bool
 	NoPreprocess        bool
 	NoPostprocess       bool
 	NoLangPreprocess    bool
@@ -78,8 +77,7 @@ func (a *focstApp) loadConfig() {
 		a.config.Concurrency = clamped
 		prefs.SetInt("Concurrency", a.config.Concurrency)
 	}
-	a.config.RetryOnLongLines = prefs.BoolWithFallback("RetryOnLongLines", false)
-	a.config.NoPromptCPL = prefs.BoolWithFallback("NoPromptCPL", false)
+	a.config.PromptCPL = prefs.BoolWithFallback("PromptCPL", false)
 	a.config.NoPreprocess = prefs.BoolWithFallback("NoPreprocess", false)
 	a.config.NoPostprocess = prefs.BoolWithFallback("NoPostprocess", false)
 	a.config.NoLangPreprocess = prefs.BoolWithFallback("NoLangPreprocess", false)
@@ -139,8 +137,7 @@ func (a *focstApp) saveConfig() {
 	prefs.SetInt("ChunkSize", a.config.ChunkSize)
 	prefs.SetInt("ContextSize", a.config.ContextSize)
 	prefs.SetInt("Concurrency", a.config.Concurrency)
-	prefs.SetBool("RetryOnLongLines", a.config.RetryOnLongLines)
-	prefs.SetBool("NoPromptCPL", a.config.NoPromptCPL)
+	prefs.SetBool("PromptCPL", a.config.PromptCPL)
 	prefs.SetBool("NoPreprocess", a.config.NoPreprocess)
 	prefs.SetBool("NoPostprocess", a.config.NoPostprocess)
 	prefs.SetBool("NoLangPreprocess", a.config.NoLangPreprocess)

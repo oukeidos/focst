@@ -6,19 +6,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 type cancelMockClient struct {
-	gemini.Translator
+	translation.Translator
 	callCount int32
 }
 
 func (m *cancelMockClient) SetSystemInstruction(prompt string) {}
 
-func (m *cancelMockClient) Translate(ctx context.Context, req gemini.RequestData) (*gemini.ResponseData, error) {
+func (m *cancelMockClient) Translate(ctx context.Context, req translation.RequestData) (*translation.ResponseData, error) {
 	atomic.AddInt32(&m.callCount, 1)
 	// Simulate some work
 	select {
@@ -27,11 +27,11 @@ func (m *cancelMockClient) Translate(ctx context.Context, req gemini.RequestData
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	translations := make([]gemini.TranslatedSegment, len(req.Target))
+	translations := make([]translation.TranslatedSegment, len(req.Target))
 	for i, s := range req.Target {
-		translations[i] = gemini.TranslatedSegment{ID: s.ID, Line1: "translated"}
+		translations[i] = translation.TranslatedSegment{ID: s.ID, Text: "translated"}
 	}
-	return &gemini.ResponseData{Translations: translations}, nil
+	return &translation.ResponseData{Translations: translations}, nil
 }
 
 func TestTranslator_Cancellation(t *testing.T) {
@@ -47,7 +47,7 @@ func TestTranslator_Cancellation(t *testing.T) {
 	mock := &cancelMockClient{}
 	src, _ := language.GetLanguage("ja")
 	tgt, _ := language.GetLanguage("ko")
-	tr, _ := NewTranslator(mock, 1, 0, 5, false, src, tgt)
+	tr, _ := NewTextTranslator(mock, 1, 0, 5, src, tgt)
 
 	// Create 20 segments (20 chunks since chunkSize=1)
 	segments := make([]srt.Segment, 20)

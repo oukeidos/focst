@@ -101,9 +101,9 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	runtimeLog.Model = cfg.Model
 	cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency = runtimeLog.ChunkSize, runtimeLog.ContextSize, runtimeLog.Concurrency
 	cfg.MaxTokens = runtimeLog.MaxTokens
-	cfg.NoPromptCPL = runtimeLog.NoPromptCPL
-	if runtimeLog.LogVersion >= 7 {
-		cfg.RetryOnLongLines = runtimeLog.RetryOnLongLines
+	cfg.PromptCPL = runtimeLog.PromptCPL
+	if err := cfg.validateModel(); err != nil {
+		return RepairResult{}, fmt.Errorf("invalid recovery model settings: %w", err)
 	}
 	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
 	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
@@ -200,7 +200,6 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, err
 		}
 		logFile.LogVersion = recovery.CurrentLogVersion
-		logFile.RetryOnLongLines = cfg.RetryOnLongLines
 		if plan := tr.ChunkPlan(); len(plan.Chunks) > 0 {
 			logFile.ChunkPlan = &plan
 		}
@@ -234,17 +233,7 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 	}
 	r := log.RequestSettings
 	if r == nil {
-		if log.LogVersion == 4 || log.LogVersion == 5 && log.Provider == "local" {
-			return cfg, nil
-		}
-		if log.LogVersion >= 6 {
-			return cfg, fmt.Errorf("recovery log has no request_settings")
-		}
-		if !cfg.AllowLegacyRecovery {
-			return cfg, fmt.Errorf("legacy OpenRouter log omits reasoning and source-echo settings; review them and pass --legacy-log-defaults to use current settings")
-		}
-		logger.Warn("Legacy log: using current request settings for controls absent from log")
-		return cfg, nil
+		return cfg, fmt.Errorf("recovery log has no request_settings")
 	}
 	if cfg.Provider == ProviderGemini && !cfg.RepairOverrides["thinking-level"] {
 		cfg.GeminiThinkingLevel = r.GeminiThinkingLevel
@@ -256,9 +245,9 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 		}
 	}
 	if !cfg.RepairOverrides["reasoning-effort"] {
-		cfg.OpenRouterReasoningEffort = ""
+		cfg.ReasoningEffort = ""
 		if r.Reasoning != nil {
-			cfg.OpenRouterReasoningEffort = r.Reasoning.Effort
+			cfg.ReasoningEffort = r.Reasoning.Effort
 		}
 	}
 	if !cfg.RepairOverrides["openrouter-reasoning-max-tokens"] {
@@ -267,8 +256,6 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 			cfg.OpenRouterReasoningMaxTokens = r.Reasoning.MaxTokens
 		}
 	}
-	cfg.SourceEcho = r.SourceEcho
-	cfg.DisableSourceEcho = !r.SourceEcho
 	if !cfg.RepairOverrides["translation-timeout"] {
 		cfg.TranslationTimeout = r.TranslationTimeout
 	}

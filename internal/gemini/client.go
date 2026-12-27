@@ -9,6 +9,7 @@ import (
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/metadata"
+	"github.com/oukeidos/focst/internal/translation"
 	"google.golang.org/genai"
 )
 
@@ -57,17 +58,12 @@ func (c *Client) SetSystemInstruction(prompt string) {
 	}
 }
 
-// Translator interface for mocking and dependency injection.
-type Translator interface {
-	Translate(ctx context.Context, request RequestData) (*ResponseData, error)
-	SetSystemInstruction(prompt string)
-}
+var _ translation.Translator = (*Client)(nil)
 
-// Ensure Client implements Translator
-var _ Translator = (*Client)(nil)
+func (c *Client) SetMaxTokens(n int) { c.config.MaxOutputTokens = int32(n) }
 
 // Translate sends a request to Gemini and returns the translated data.
-func (c *Client) Translate(ctx context.Context, request RequestData) (*ResponseData, error) {
+func (c *Client) Translate(ctx context.Context, request translation.RequestData) (*translation.ResponseData, error) {
 	// Preserve cancellation and bound the whole request, including SDK work.
 	ctx, cancel := context.WithTimeout(ctx, httpclient.DefaultTimeout)
 	defer cancel()
@@ -78,6 +74,7 @@ func (c *Client) Translate(ctx context.Context, request RequestData) (*ResponseD
 
 	// The SDK fills defaults in place; each worker needs its own config/content.
 	config := c.config
+	config.ResponseJsonSchema = translation.CloudSchema()
 	if c.thinkingLevel != "" {
 		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: c.thinkingLevel}
 	}
@@ -90,33 +87,22 @@ func (c *Client) Translate(ctx context.Context, request RequestData) (*ResponseD
 		return nil, classifyGeminiError(err)
 	}
 
-	var responseData ResponseData
+	usage := translation.UsageMetadata{}
+	if resp == nil {
+		return nil, apperrors.Validation(fmt.Errorf("no response received from Gemini"))
+	}
+	if u := resp.UsageMetadata; u != nil {
+		usage.PromptTokenCount = int(u.PromptTokenCount)
+		usage.CandidatesTokenCount = int(u.CandidatesTokenCount)
+		usage.ReasoningTokenCount = int(u.ThoughtsTokenCount)
+		usage.CachedTokenCount = int(u.CachedContentTokenCount)
+		usage.TotalTokenCount = int(u.TotalTokenCount)
+	}
 	text, err := extractResponseText(resp)
 	if err != nil {
-		return nil, apperrors.Validation(err)
+		return &translation.ResponseData{Usage: usage}, apperrors.Validation(err)
 	}
-	// Try unmarshaling as the expected object format
-	if err := json.Unmarshal([]byte(text), &responseData); err != nil {
-		// Fallback: Try unmarshaling as a direct array
-		var transArray []TranslatedSegment
-		if err2 := json.Unmarshal([]byte(text), &transArray); err2 == nil {
-			responseData.Translations = transArray
-		} else {
-			// If both fail, return the unmarshal error but omit the raw text as requested
-			return nil, apperrors.Validation(fmt.Errorf("failed to unmarshal response: %w", err))
-		}
-	}
-
-	// Extract Usage Metadata
-	if resp.UsageMetadata != nil {
-		responseData.Usage = UsageMetadata{
-			PromptTokenCount:     int(resp.UsageMetadata.PromptTokenCount),
-			CandidatesTokenCount: int(resp.UsageMetadata.CandidatesTokenCount),
-			TotalTokenCount:      int(resp.UsageMetadata.TotalTokenCount),
-		}
-	}
-
-	return &responseData, nil
+	return translation.DecodeCloud(text, usage)
 }
 
 func extractResponseText(resp *genai.GenerateContentResponse) (string, error) {
@@ -129,6 +115,9 @@ func extractResponseText(resp *genai.GenerateContentResponse) (string, error) {
 	for _, candidate := range resp.Candidates {
 		if candidate == nil || candidate.Content == nil || len(candidate.Content.Parts) == 0 {
 			continue
+		}
+		if reason := candidate.FinishReason; reason != "" && reason != genai.FinishReasonStop {
+			return "", fmt.Errorf("incomplete Gemini response (%s)", reason)
 		}
 		var combined string
 		for _, part := range candidate.Content.Parts {

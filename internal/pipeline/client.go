@@ -7,6 +7,7 @@ import (
 	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/localllm"
+	"github.com/oukeidos/focst/internal/openai"
 	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/residue"
@@ -18,7 +19,6 @@ import (
 func NewOpenRouterClient(cfg Config) *openrouter.Client {
 	c := openrouter.NewClientWithOptions(cfg.BaseURL, cfg.Model, openrouter.ClientOptions{
 		APIKey: cfg.APIKey, HTTPReferer: cfg.HTTPReferer, AppTitle: cfg.AppTitle,
-		SourceEcho: cfg.SourceEcho, DisableSourceEcho: cfg.DisableSourceEcho,
 		Reasoning: cfg.OpenRouterReasoningOptions(),
 	})
 	c.SetMaxTokens(cfg.MaxTokens)
@@ -65,22 +65,27 @@ func OpenTextClient(ctx context.Context, cfg Config) (TextClient, func(), error)
 }
 
 func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language) (*translator.Translator, TextClient, func(), error) {
-	if cfg.Provider == ProviderGemini {
-		client, err := gemini.NewClient(ctx, cfg.APIKey, cfg.Model, cfg.GeminiThinkingLevel)
+	var client translation.Translator
+	var helpers TextClient
+	closeClient := func() {}
+	switch cfg.Provider {
+	case ProviderGemini:
+		g, err := gemini.NewClient(ctx, cfg.APIKey, cfg.Model, cfg.GeminiThinkingLevel)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("failed to create Gemini client: %w", err)
 		}
-		tr, err := translator.NewTranslator(client, cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency, cfg.RetryOnLongLines, src, tgt)
+		g.SetMaxTokens(cfg.MaxTokens)
+		client = g
+		closeClient = func() { g.Close() }
+	case ProviderOpenAI:
+		client = openai.NewTranslationClient(cfg.APIKey, cfg.Model, cfg.ReasoningEffort, cfg.MaxTokens)
+	default:
+		var err error
+		helpers, closeClient, err = OpenTextClient(ctx, cfg)
 		if err != nil {
-			client.Close()
 			return nil, nil, nil, err
 		}
-		tr.SetPromptCPL(!cfg.NoPromptCPL)
-		return tr, nil, func() { client.Close() }, nil
-	}
-	client, closeClient, err := OpenTextClient(ctx, cfg)
-	if err != nil {
-		return nil, nil, nil, err
+		client = helpers
 	}
 	tr, err := translator.NewTextTranslator(client, cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency, src, tgt)
 	if err != nil {
@@ -88,6 +93,7 @@ func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language)
 		return nil, nil, nil, err
 	}
 	tr.SetSourceEchoRequired(cfg.RequireSourceEcho())
+	tr.SetPromptCPL(cfg.PromptCPL)
 	tr.SetRetryPolicy(translator.RetryPolicy{MaxAttempts: cfg.TranslationRetryAttempts, BaseBackoff: cfg.TranslationRetryBaseBackoff, MaxBackoff: cfg.TranslationRetryMaxBackoff, Jitter: cfg.TranslationRetryJitter})
-	return tr, client, closeClient, nil
+	return tr, helpers, closeClient, nil
 }

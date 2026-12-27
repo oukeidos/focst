@@ -44,9 +44,10 @@ type OpenAIModel struct {
 }
 
 const (
-	DefaultGeminiModel          = "gemini-4-hydrogen"
-	DefaultOpenAINamesModel     = "gpt-6.2-sol"
-	DefaultOpenRouterNamesModel = "openai/" + DefaultOpenAINamesModel
+	DefaultGeminiModel            = "gemini-4-hydrogen"
+	DefaultOpenAITranslationModel = "gpt-6.2-sol"
+	DefaultOpenAINamesModel       = "gpt-6.2-sol"
+	DefaultOpenRouterNamesModel   = "openai/" + DefaultOpenAINamesModel
 )
 
 // Standard token prices from https://aistudio.google.com/docs/pricing.

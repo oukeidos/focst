@@ -198,7 +198,7 @@ func classifyOpenAIError(statusCode int, status string, details errorDetails) er
 	case http.StatusTooManyRequests:
 		return apperrors.New(
 			apperrors.KindRateLimit,
-			"OpenAI API rate limit exceeded (429): please try again later. Automatic retry is disabled for cost control.",
+			"OpenAI API rate limit exceeded (429): please try again later.",
 			cause,
 		)
 	case http.StatusUnauthorized, http.StatusForbidden:

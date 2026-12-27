@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/auth"
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/openai"
+	"github.com/oukeidos/focst/internal/translation"
 	"golang.org/x/term"
 )
 
@@ -105,11 +105,11 @@ func loadNamesMapping(path, sourceCode, targetCode string) (map[string]string, e
 	return nameDict, nil
 }
 
-func printUsageStats(usage *gemini.UsageMetadata, duration time.Duration, model string) {
+func printUsageStats(usage *translation.UsageMetadata, duration time.Duration, model string) {
 	printUsageStatsTo(os.Stdout, usage, duration, model)
 }
 
-func printUsageStatsTo(w io.Writer, usage *gemini.UsageMetadata, duration time.Duration, model string) {
+func printUsageStatsTo(w io.Writer, usage *translation.UsageMetadata, duration time.Duration, model string) {
 	fmt.Fprintln(w, "\n--- Execution Stats ---")
 	fmt.Fprintf(w, "Time: %s\n", duration)
 	fmt.Fprintf(w, "Model: %s\n", model)

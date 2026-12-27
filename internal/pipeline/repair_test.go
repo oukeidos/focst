@@ -37,7 +37,7 @@ func buildRecoveryLog(t *testing.T, inputPath, outputPath string, noPreprocess b
 	segmentsChecksum := srt.SegmentsChecksumHex(segments)
 
 	return &recovery.SessionLog{
-		LogVersion:       4,
+		LogVersion: recovery.CurrentLogVersion, MaxTokens: 32768, Provider: ProviderGemini, RequestSettings: &recovery.RequestSettings{},
 		InputPath:        filepath.Base(inputPath),
 		OutputPath:       outputPath,
 		InputHash:        inputHash,
@@ -66,7 +66,7 @@ func TestRunRepair_ValidationOrder(t *testing.T) {
 
 	t.Run("Missing API key does not fail on chunk size", func(t *testing.T) {
 		logPath := writeSessionLog(t, tmpDir, validLog)
-		cfg := Config{
+		cfg := Config{Provider: ProviderGemini,
 			LogPath:     logPath,
 			APIKey:      "",
 			ChunkSize:   0,
@@ -86,7 +86,7 @@ func TestRunRepair_ValidationOrder(t *testing.T) {
 		invalidLog := *validLog
 		invalidLog.ChunkSize = 0
 		logPath := writeSessionLog(t, tmpDir, &invalidLog)
-		cfg := Config{
+		cfg := Config{Provider: ProviderGemini,
 			LogPath: logPath,
 			APIKey:  "",
 		}
@@ -112,7 +112,7 @@ func TestRunRepair_InputHashMismatch(t *testing.T) {
 		t.Fatalf("failed to modify input file: %v", err)
 	}
 
-	cfg := Config{
+	cfg := Config{Provider: ProviderGemini,
 		LogPath: logPath,
 		APIKey:  "dummy",
 	}
@@ -133,7 +133,7 @@ func TestRunRepair_SegmentChecksumMismatch(t *testing.T) {
 	log.SegmentsChecksum = "sha256:deadbeef"
 	logPath := writeSessionLog(t, tmpDir, log)
 
-	cfg := Config{
+	cfg := Config{Provider: ProviderGemini,
 		LogPath: logPath,
 		APIKey:  "dummy",
 	}
@@ -165,7 +165,7 @@ func TestRunRepair_ResolvesRelativeInputPathFromLogDir(t *testing.T) {
 		_ = os.Chdir(originalWD)
 	}()
 
-	cfg := Config{
+	cfg := Config{Provider: ProviderGemini,
 		LogPath: logPath,
 		APIKey:  "",
 	}

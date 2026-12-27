@@ -14,7 +14,7 @@ func TestSharedSentenceAwarePlanAndRecovery(t *testing.T) {
 		rows[i] = srt.Segment{ID: i + 1, Lines: []string{"text"}}
 	}
 	rows[101].Lines = []string{"終わり｡"}
-	for _, provider := range []string{ProviderGemini, ProviderOpenRouter, ProviderLocal} {
+	for _, provider := range []string{ProviderGemini, ProviderOpenAI, ProviderOpenRouter, ProviderLocal} {
 		t.Run(provider, func(t *testing.T) {
 			cfg, _ := (Config{Provider: provider, APIKey: "mock", ChunkSize: 100, ContextSize: 5, Concurrency: 1, SentenceAwareChunks: true}).Normalize()
 			if err := cfg.Validate(); err != nil {
@@ -29,7 +29,7 @@ func TestSharedSentenceAwarePlanAndRecovery(t *testing.T) {
 				Provider:   provider,
 				InputPath:  "in.srt", OutputPath: "out.srt",
 				InputHash: "sha256:a", SegmentsChecksum: "sha256:b",
-				Model: cfg.Model, RequestSettings: requestSettings(cfg),
+				Model: cfg.Model, MaxTokens: cfg.MaxTokens, RequestSettings: requestSettings(cfg),
 				SourceLang: "ja", TargetLang: "ko",
 				ChunkSize: cfg.ChunkSize, ContextSize: cfg.ContextSize, Concurrency: cfg.Concurrency,
 				SentenceAwareChunks:  cfg.SentenceAwareChunks,

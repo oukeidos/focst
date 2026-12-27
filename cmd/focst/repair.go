@@ -21,7 +21,6 @@ var (
 type repairOptions struct {
 	modeOptions
 	forceRepair        bool
-	legacyLogDefaults  bool
 	translationTimeout time.Duration
 	debug              bool
 }
@@ -42,7 +41,6 @@ func newRepairCmd() *cobra.Command {
 	}
 
 	cmd.SetUsageTemplate(subcommandUsageTemplate)
-	cmd.Flags().BoolVar(&opts.legacyLogDefaults, "legacy-log-defaults", false, "Use current request settings for legacy logs that did not record them")
 	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Ignore existing output and re-translate all chunks")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
@@ -70,9 +68,6 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 	if err != nil {
 		return err
 	}
-	if log.LogVersion == 5 && log.Provider == pipeline.ProviderOpenRouter && log.RequestSettings == nil && !opts.legacyLogDefaults {
-		return fmt.Errorf("legacy OpenRouter log requires --legacy-log-defaults after reviewing the missing settings")
-	}
 	if err := authorize(&cfg, &opts.modeOptions); err != nil {
 		return err
 	}
@@ -87,7 +82,6 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 
 	cfg.LogPath = logPath
 	cfg.RepairOverrides = overrides
-	cfg.AllowLegacyRecovery = opts.legacyLogDefaults
 	cfg.TranslationTimeout = opts.translationTimeout
 	cfg.ForceRepair = opts.forceRepair
 	cfg.OnProgress = func(p translator.TranslationProgress) {

@@ -7,9 +7,9 @@ import (
 	"testing"
 
 	"github.com/oukeidos/focst/internal/apperrors"
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 type sequenceClient struct {
@@ -19,11 +19,11 @@ type sequenceClient struct {
 }
 
 type sequenceResponse struct {
-	resp *gemini.ResponseData
+	resp *translation.ResponseData
 	err  error
 }
 
-func (c *sequenceClient) Translate(ctx context.Context, request gemini.RequestData) (*gemini.ResponseData, error) {
+func (c *sequenceClient) Translate(ctx context.Context, request translation.RequestData) (*translation.ResponseData, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls++
@@ -42,23 +42,23 @@ func TestRetryPolicy_ValidationRetries(t *testing.T) {
 	client := &sequenceClient{
 		responses: []sequenceResponse{
 			{
-				resp: &gemini.ResponseData{
-					Translations: []gemini.TranslatedSegment{
-						{ID: 2, Line1: "bad"}, // Wrong ID - hallucination
+				resp: &translation.ResponseData{
+					Translations: []translation.TranslatedSegment{
+						{ID: 2, Text: "bad"}, // Wrong ID - hallucination
 					},
 				},
 			},
 			{
-				resp: &gemini.ResponseData{
-					Translations: []gemini.TranslatedSegment{
-						{ID: 2, Line1: "bad"}, // Still wrong
+				resp: &translation.ResponseData{
+					Translations: []translation.TranslatedSegment{
+						{ID: 2, Text: "bad"}, // Still wrong
 					},
 				},
 			},
 			{
-				resp: &gemini.ResponseData{
-					Translations: []gemini.TranslatedSegment{
-						{ID: 2, Line1: "bad"}, // Still wrong
+				resp: &translation.ResponseData{
+					Translations: []translation.TranslatedSegment{
+						{ID: 2, Text: "bad"}, // Still wrong
 					},
 				},
 			},
@@ -66,7 +66,7 @@ func TestRetryPolicy_ValidationRetries(t *testing.T) {
 	}
 	src, _ := language.GetLanguage("en")
 	tgt, _ := language.GetLanguage("ko")
-	tr, err := NewTranslator(client, 1, 0, 1, false, src, tgt)
+	tr, err := NewTextTranslator(client, 1, 0, 1, src, tgt)
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}
@@ -91,9 +91,9 @@ func TestRetryPolicy_TransientRetries(t *testing.T) {
 			{err: apperrors.Transient(errors.New("temporary"))},
 			{err: apperrors.Transient(errors.New("temporary"))},
 			{
-				resp: &gemini.ResponseData{
-					Translations: []gemini.TranslatedSegment{
-						{ID: 1, Line1: "ok"},
+				resp: &translation.ResponseData{
+					Translations: []translation.TranslatedSegment{
+						{ID: 1, Text: "ok"},
 					},
 				},
 			},
@@ -101,7 +101,7 @@ func TestRetryPolicy_TransientRetries(t *testing.T) {
 	}
 	src, _ := language.GetLanguage("en")
 	tgt, _ := language.GetLanguage("ko")
-	tr, err := NewTranslator(client, 1, 0, 1, false, src, tgt)
+	tr, err := NewTextTranslator(client, 1, 0, 1, src, tgt)
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}

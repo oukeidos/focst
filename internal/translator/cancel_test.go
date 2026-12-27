@@ -4,16 +4,16 @@ import (
 	"context"
 	"testing"
 
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 type blockingClient struct {
 	started chan struct{}
 }
 
-func (c *blockingClient) Translate(ctx context.Context, request gemini.RequestData) (*gemini.ResponseData, error) {
+func (c *blockingClient) Translate(ctx context.Context, request translation.RequestData) (*translation.ResponseData, error) {
 	select {
 	case <-c.started:
 	default:
@@ -36,7 +36,7 @@ func TestTranslateSRT_CancelPartialSave(t *testing.T) {
 	client := &blockingClient{started: started}
 	src, _ := language.GetLanguage("en")
 	tgt, _ := language.GetLanguage("ko")
-	tr, err := NewTranslator(client, 1, 0, 1, false, src, tgt)
+	tr, err := NewTextTranslator(client, 1, 0, 1, src, tgt)
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}

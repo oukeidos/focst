@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 type timeMockClient struct {
-	gemini.Translator
+	translation.Translator
 	mu    sync.Mutex
 	times []time.Time
 	sleep time.Duration
@@ -21,7 +21,7 @@ type timeMockClient struct {
 
 func (m *timeMockClient) SetSystemInstruction(prompt string) {}
 
-func (m *timeMockClient) Translate(ctx context.Context, req gemini.RequestData) (*gemini.ResponseData, error) {
+func (m *timeMockClient) Translate(ctx context.Context, req translation.RequestData) (*translation.ResponseData, error) {
 	if m.sleep > 0 {
 		time.Sleep(m.sleep)
 	}
@@ -29,11 +29,11 @@ func (m *timeMockClient) Translate(ctx context.Context, req gemini.RequestData) 
 	m.times = append(m.times, time.Now())
 	m.mu.Unlock()
 
-	translations := make([]gemini.TranslatedSegment, len(req.Target))
+	translations := make([]translation.TranslatedSegment, len(req.Target))
 	for i, s := range req.Target {
-		translations[i] = gemini.TranslatedSegment{ID: s.ID, Line1: "translated"}
+		translations[i] = translation.TranslatedSegment{ID: s.ID, Text: "translated"}
 	}
-	return &gemini.ResponseData{Translations: translations}, nil
+	return &translation.ResponseData{Translations: translations}, nil
 }
 
 func TestTranslator_RateLimiter(t *testing.T) {
@@ -49,7 +49,7 @@ func TestTranslator_RateLimiter(t *testing.T) {
 	client := &timeMockClient{}
 	src, _ := language.GetLanguage("en")
 	tgt, _ := language.GetLanguage("ko")
-	tr, err := NewTranslator(client, 1, 0, 3, false, src, tgt)
+	tr, err := NewTextTranslator(client, 1, 0, 3, src, tgt)
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestTranslator_RampUp(t *testing.T) {
 	client := &timeMockClient{sleep: 400 * time.Millisecond}
 	src, _ := language.GetLanguage("en")
 	tgt, _ := language.GetLanguage("ko")
-	tr, err := NewTranslator(client, 1, 0, 3, false, src, tgt)
+	tr, err := NewTextTranslator(client, 1, 0, 3, src, tgt)
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}

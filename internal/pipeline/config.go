@@ -15,16 +15,16 @@ import (
 
 // Config holds all configuration required for running a translation or repair session.
 type Config struct {
-	RepairOverrides     map[string]bool
-	AllowLegacyRecovery bool
+	RepairOverrides map[string]bool
+
 	// IO Paths
 	InputPath  string
 	OutputPath string
 	LogPath    string // Optional: for JSONL logs in CLI or specific log file in GUI
 
-	RetryOnLongLines, NoPromptCPL bool
-	LlamaServer                   llamaserver.LaunchConfig
-	LlamaManager                  llamaserver.Manager
+	PromptCPL    bool
+	LlamaServer  llamaserver.LaunchConfig
+	LlamaManager llamaserver.Manager
 	// Provider configuration
 	Provider            string
 	BaseURL             string
@@ -37,7 +37,7 @@ type Config struct {
 	// OpenRouterReasoningEnabled controls provider-normalized reasoning for
 	// OpenRouter routes. Nil means do not send an explicit enabled value.
 	OpenRouterReasoningEnabled   *bool
-	OpenRouterReasoningEffort    string
+	ReasoningEffort              string
 	OpenRouterReasoningMaxTokens int
 	// TranslationTimeout is the per-request timeout for translation calls.
 	// A zero value disables the HTTP client timeout for slow local models.
@@ -47,13 +47,6 @@ type Config struct {
 	TranslationRetryBaseBackoff time.Duration
 	TranslationRetryMaxBackoff  time.Duration
 	TranslationRetryJitter      time.Duration
-	// SourceEcho requires translation responses to include source_text echoes.
-	// The default is false because OpenRouter experiments now use no-echo.
-	SourceEcho bool
-	// DisableSourceEcho is kept for older callers; SourceEcho is the positive
-	// knob for new code.
-	DisableSourceEcho bool
-
 	// Processing Parameters
 	ChunkSize            int
 	ContextSize          int
@@ -108,13 +101,15 @@ type Config struct {
 
 const (
 	ProviderGemini     = "gemini"
+	ProviderOpenAI     = "openai"
 	ProviderLocal      = "local"
 	ProviderOpenRouter = "openrouter"
 
-	MinConcurrency = 1
-	MaxConcurrency = 20
-	MaxChunkSize   = 200
-	MaxContextSize = 20
+	DefaultCloudMaxTokens = 32768
+	MinConcurrency        = 1
+	MaxConcurrency        = 20
+	MaxChunkSize          = 200
+	MaxContextSize        = 20
 
 	ChunkBoundaryPlannerOff           = "off"
 	ChunkBoundaryPlannerDeterministic = "deterministic"
@@ -134,14 +129,14 @@ func NormalizeProviderName(provider string) string {
 	provider = strings.TrimSpace(strings.ToLower(provider))
 	switch provider {
 	case "":
-		return ProviderGemini
+		return ProviderOpenRouter
 	default:
 		return provider
 	}
 }
 
 func (c Config) RequireSourceEcho() bool {
-	return c.Provider == ProviderLocal || c.SourceEcho && !c.DisableSourceEcho
+	return c.Provider == ProviderLocal
 }
 
 // Normalize applies safe bounds to config values and returns any adjustments.
@@ -149,20 +144,26 @@ func (c Config) Normalize() (Config, []string) {
 	var notes []string
 	c.Provider = NormalizeProviderName(c.Provider)
 
+	if c.Provider != ProviderLocal && c.MaxTokens <= 0 {
+		c.MaxTokens = DefaultCloudMaxTokens
+	}
 	switch c.Provider {
+	case ProviderOpenAI:
+		if c.Model == "" {
+			c.Model = metadata.DefaultOpenAITranslationModel
+		}
+		c.Model = strings.TrimPrefix(c.Model, "openai/")
 	case ProviderGemini:
 		if c.Model == "" {
 			c.Model = metadata.DefaultGeminiModel
 		}
+		c.Model = strings.TrimPrefix(c.Model, "google/")
 	case ProviderOpenRouter:
 		if c.BaseURL == "" {
 			c.BaseURL = openrouter.OpenRouterBaseURL
 		}
 		if c.Model == "" {
 			c.Model = openrouter.DefaultModel
-		}
-		if c.MaxTokens <= 0 {
-			c.MaxTokens = openrouter.DefaultMaxTokens
 		}
 	case ProviderLocal:
 		if c.BaseURL == "" {
@@ -197,7 +198,7 @@ func (c Config) Normalize() (Config, []string) {
 	if c.GlossaryWindowChunks <= 0 {
 		c.GlossaryWindowChunks = 3
 	}
-	c.OpenRouterReasoningEffort = strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort))
+	c.ReasoningEffort = strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
 	if c.ChunkBoundaryPlanner == "" {
 		c.ChunkBoundaryPlanner = ChunkBoundaryPlannerDeterministic
 	}
@@ -234,18 +235,62 @@ func (c Config) Normalize() (Config, []string) {
 	return c, notes
 }
 
+// validateModel applies to new requests and to the final restored repair settings.
+func (c Config) validateModel() error {
+	provider := NormalizeProviderName(c.Provider)
+	if c.Model == "" {
+		return fmt.Errorf("model name is required")
+	}
+	switch provider {
+	case ProviderGemini, ProviderOpenAI:
+		modelID := c.Model
+		if provider == ProviderGemini {
+			modelID = strings.TrimPrefix(modelID, "models/")
+		}
+		if strings.TrimSpace(modelID) == "" || strings.Contains(modelID, "/") {
+			return fmt.Errorf("invalid direct %s model %q", provider, c.Model)
+		}
+		if c.MaxTokens > 2147483647 {
+			return fmt.Errorf("max-tokens out of range")
+		}
+		if provider == ProviderOpenAI && c.ReasoningEffort == "max" {
+			return fmt.Errorf("unsupported OpenAI reasoning effort %q", c.ReasoningEffort)
+		}
+		if provider == ProviderGemini {
+			if err := metadata.ValidateGeminiThinkingLevel(c.Model, c.GeminiThinkingLevel); err != nil {
+				return err
+			}
+		}
+	}
+	if effort := strings.ToLower(strings.TrimSpace(c.ReasoningEffort)); effort != "" {
+		switch effort {
+		case "max", "xhigh", "high", "medium", "low", "minimal", "none":
+		default:
+			return fmt.Errorf("invalid reasoning effort %q (supported: max, xhigh, high, medium, low, minimal, none)", effort)
+		}
+	}
+	return nil
+}
+
 // Validate checks if the configuration is valid.
 func (c Config) Validate() error {
 	provider := NormalizeProviderName(c.Provider)
+	if err := c.validateModel(); err != nil {
+		return err
+	}
 	switch provider {
-	case ProviderGemini:
+	case ProviderGemini, ProviderOpenAI:
 		if strings.TrimSpace(c.APIKey) == "" {
 			return fmt.Errorf("API key is required")
 		}
 		if c.AutoGlossary || c.GlossaryPath != "" || c.RepairResidue {
 			return fmt.Errorf("selected feature requires openrouter or local")
 		}
-	case ProviderLocal, ProviderOpenRouter:
+	case ProviderLocal:
+		if c.PromptCPL {
+			return fmt.Errorf("prompt-cpl requires cloud mode")
+		}
+	case ProviderOpenRouter:
 	default:
 		return fmt.Errorf("unsupported provider %q", provider)
 	}
@@ -284,13 +329,6 @@ func (c Config) Validate() error {
 	if c.OpenRouterReasoningMaxTokens < 0 {
 		return fmt.Errorf("openRouterReasoningMaxTokens must be 0 or greater, got %d", c.OpenRouterReasoningMaxTokens)
 	}
-	if effort := strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort)); effort != "" {
-		switch effort {
-		case "max", "xhigh", "high", "medium", "low", "minimal", "none":
-		default:
-			return fmt.Errorf("invalid OpenRouter reasoning effort %q (supported: max, xhigh, high, medium, low, minimal, none)", effort)
-		}
-	}
 	if c.AutoGlossary && c.GlossaryPath != "" {
 		return fmt.Errorf("--auto-glossary and --glossary-file cannot be used together")
 	}
@@ -312,11 +350,8 @@ func (c Config) Validate() error {
 	if c.ResidueReportPath != "" && !c.RepairResidue {
 		return fmt.Errorf("--residue-report requires --repair-residue")
 	}
-	if provider != ProviderGemini && c.BaseURL == "" {
+	if (provider == ProviderLocal || provider == ProviderOpenRouter) && c.BaseURL == "" {
 		return fmt.Errorf("base URL is required")
-	}
-	if c.Model == "" {
-		return fmt.Errorf("model name is required")
 	}
 	if c.SentenceAwareChunks {
 		if c.MinChunkSize <= 0 {
@@ -341,7 +376,7 @@ func (c Config) Validate() error {
 }
 
 func (c Config) OpenRouterReasoningOptions() *openrouter.ReasoningOptions {
-	effort := strings.ToLower(strings.TrimSpace(c.OpenRouterReasoningEffort))
+	effort := strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
 	if c.OpenRouterReasoningEnabled == nil && effort == "" && c.OpenRouterReasoningMaxTokens <= 0 {
 		return nil
 	}

@@ -36,6 +36,10 @@ type Config struct {
 		Model         string `json:"model,omitempty"`
 		ThinkingLevel string `json:"thinking_level,omitempty"`
 	} `json:"gemini"`
+	OpenAI struct {
+		Model           string `json:"model,omitempty"`
+		ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	} `json:"openai"`
 	OpenRouter CloudConfig `json:"openrouter"`
 	Local      LocalConfig `json:"local"`
 }
@@ -48,10 +52,10 @@ type CloudConfig struct {
 
 func CheckMode(mode string) error {
 	switch mode {
-	case "gemini", "openrouter", "local":
+	case "gemini", "openrouter", "openai", "local":
 		return nil
 	}
-	return fmt.Errorf("invalid mode %q (choose gemini, openrouter or local)", mode)
+	return fmt.Errorf("invalid mode %q (choose openrouter, gemini, openai or local)", mode)
 }
 
 func DefaultPath() (string, error) {
@@ -144,6 +148,21 @@ func (cfg *Config) Set(mode, key, value string, unset bool) error {
 			cfg.Gemini.ThinkingLevel = value
 			return nil
 		}
+	case "openai":
+		switch key {
+		case "model":
+			cfg.OpenAI.Model = value
+		case "reasoning_effort":
+			switch value {
+			case "", "none", "minimal", "low", "medium", "high", "xhigh":
+				cfg.OpenAI.ReasoningEffort = value
+			default:
+				return fmt.Errorf("invalid reasoning effort %q", value)
+			}
+		default:
+			return fmt.Errorf("unknown OpenAI option %q", key)
+		}
+		return nil
 	case "openrouter":
 		switch key {
 		case "model":

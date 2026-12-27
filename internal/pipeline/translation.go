@@ -186,20 +186,23 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 	}
 
 	// 4. Translate
-	attrs := []any{"model", cfg.Model, "provider", cfg.Provider, "concurrency", cfg.Concurrency}
-	if cfg.Provider == ProviderGemini {
+	attrs := []any{"model", cfg.Model, "provider", cfg.Provider, "concurrency", cfg.Concurrency, "cpl_guidance", cfg.PromptCPL, "source_echo", cfg.RequireSourceEcho(), "max_tokens", cfg.MaxTokens}
+	switch cfg.Provider {
+	case ProviderGemini:
 		level := cfg.GeminiThinkingLevel
 		if level == "" {
 			level = "default"
 		}
 		attrs = append(attrs, "gemini_thinking_level", level)
-	} else {
-		attrs = append(attrs, "max_tokens", cfg.MaxTokens, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout))
+	case ProviderOpenAI:
+		attrs = append(attrs, "reasoning_effort", cfg.ReasoningEffort)
+	default:
+		attrs = append(attrs, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout))
 	}
 	attrs = append(attrs, "sentence_aware_chunks", cfg.SentenceAwareChunks, "chunk_boundary_planner", cfg.ChunkBoundaryPlanner, "min_chunk_size", cfg.MinChunkSize, "max_chunk_size", cfg.MaxChunkSize)
 	if cfg.Provider == ProviderOpenRouter {
 		attrs = append(attrs, "openrouter_reasoning_enabled", optionalBoolLogValue(cfg.OpenRouterReasoningEnabled),
-			"openrouter_reasoning_effort", cfg.OpenRouterReasoningEffort, "openrouter_reasoning_budget", cfg.OpenRouterReasoningMaxTokens)
+			"openrouter_reasoning_effort", cfg.ReasoningEffort, "openrouter_reasoning_budget", cfg.OpenRouterReasoningMaxTokens)
 	}
 	logger.Info("Starting translation", attrs...)
 	translated, failed, err := tr.TranslateSRT(ctx, segments, cfg.OnProgress)
@@ -364,8 +367,7 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 
 		session := &recovery.SessionLog{
 			TemporaryGlossary:     temporaryGlossary,
-			NoPromptCPL:           cfg.NoPromptCPL,
-			RetryOnLongLines:      cfg.RetryOnLongLines,
+			PromptCPL:             cfg.PromptCPL,
 			LogVersion:            recovery.CurrentLogVersion,
 			InputPath:             relativeInputPath,
 			OutputPath:            relativeOutputPath,

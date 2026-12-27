@@ -11,12 +11,13 @@ import (
 
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/httpclient"
+	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/translation"
 )
 
 const (
 	DefaultBaseURL   = "https://openrouter.ai/api/v1"
-	DefaultModel     = "openai/gpt-5.6-sol"
+	DefaultModel     = "openai/" + metadata.DefaultOpenAITranslationModel
 	DefaultMaxTokens = 8192
 	// DefaultTranslationTimeout disables per-request timeout for long model responses.
 	DefaultTranslationTimeout time.Duration = 0
@@ -37,17 +38,14 @@ type Client struct {
 	apiKey            string
 	httpReferer       string
 	appTitle          string
-	disableSourceEcho bool
 	reasoning         *ReasoningOptions
 }
 
 type ClientOptions struct {
-	APIKey            string
-	HTTPReferer       string
-	AppTitle          string
-	SourceEcho        bool
-	DisableSourceEcho bool
-	Reasoning         *ReasoningOptions
+	APIKey      string
+	HTTPReferer string
+	AppTitle    string
+	Reasoning   *ReasoningOptions
 }
 
 type ReasoningOptions struct {
@@ -68,7 +66,6 @@ func NewClientWithOptions(baseURL, model string, opts ClientOptions) *Client {
 		model = DefaultModel
 	}
 
-	disableSourceEcho := !opts.SourceEcho || opts.DisableSourceEcho
 	return &Client{
 		baseURL:           strings.TrimRight(baseURL, "/"),
 		model:             model,
@@ -77,7 +74,6 @@ func NewClientWithOptions(baseURL, model string, opts ClientOptions) *Client {
 		apiKey:            strings.TrimSpace(opts.APIKey),
 		httpReferer:       strings.TrimSpace(opts.HTTPReferer),
 		appTitle:          strings.TrimSpace(opts.AppTitle),
-		disableSourceEcho: disableSourceEcho,
 		reasoning:         cloneReasoningOptions(opts.Reasoning),
 	}
 }
@@ -154,7 +150,7 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 			{Role: "user", Content: string(requestJSON)},
 		},
 		MaxTokens:      c.maxTokens,
-		ResponseFormat: c.jsonResponseFormat("subtitle_translation", c.translationSchema(request.Target)),
+		ResponseFormat: c.jsonResponseFormat("subtitle_translation", translation.CloudSchema()),
 		Reasoning:      c.reasoning,
 	}
 	body, err := json.Marshal(payload)
@@ -184,23 +180,14 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 	if err := json.Unmarshal(respBody, &completion); err != nil {
 		return nil, apperrors.Validation(fmt.Errorf("failed to decode OpenRouter response: %w", err))
 	}
+	usage := usageMetadata(completion.Usage)
 	if len(completion.Choices) == 0 {
-		return nil, apperrors.Validation(fmt.Errorf("OpenRouter response had no choices"))
+		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("OpenRouter response had no choices"))
 	}
-
-	var responseData translation.ResponseData
-	content := completion.Choices[0].Message.Content
-	if err := json.Unmarshal([]byte(content), &responseData); err != nil {
-		var translations []translation.TranslatedSegment
-		if err2 := json.Unmarshal([]byte(content), &translations); err2 == nil {
-			responseData.Translations = translations
-		} else {
-			return nil, apperrors.Validation(fmt.Errorf("failed to unmarshal OpenRouter content: %w", err))
-		}
+	if reason := completion.Choices[0].FinishReason; reason != "" && reason != "stop" {
+		return &translation.ResponseData{Usage: usage}, apperrors.Validation(fmt.Errorf("incomplete OpenRouter response (%s)", reason))
 	}
-
-	responseData.Usage = usageMetadata(completion.Usage)
-	return &responseData, nil
+	return translation.DecodeCloud(completion.Choices[0].Message.Content, usage)
 }
 
 // CompleteText sends a plain text chat-completion request without JSON schema
@@ -355,7 +342,8 @@ type jsonSchemaResponseFormat struct {
 
 type chatCompletionResponse struct {
 	Choices []struct {
-		Message chatMessage `json:"message"`
+		FinishReason string      `json:"finish_reason"`
+		Message      chatMessage `json:"message"`
 	} `json:"choices"`
 	Usage chatCompletionUsage `json:"usage"`
 }
@@ -432,70 +420,6 @@ func (c *Client) jsonResponseFormat(name string, schema map[string]any) *respons
 	return &responseFormat{Type: "json_schema", JSONSchema: &jsonSchemaResponseFormat{Name: name, Strict: true, Schema: schema}}
 }
 func (c *Client) textResponseFormat() *responseFormat { return nil }
-func (c *Client) translationSchema(_ []translation.SegmentData) map[string]any {
-	if c.disableSourceEcho {
-		return portableNoEchoSchema()
-	}
-	return portableEchoSchema()
-}
-
-func portableEchoSchema() map[string]any {
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"required":             []string{"translations"},
-		"properties": map[string]any{
-			"translations": map[string]any{
-				"type": "array",
-				"items": map[string]any{
-					"type":                 "object",
-					"additionalProperties": false,
-					"required":             []string{"id", "source_text", "text"},
-					"properties": map[string]any{
-						"id": map[string]any{
-							"type": "integer",
-						},
-						"source_text": map[string]any{
-							"type": "string",
-						},
-						"text": map[string]any{
-							"type":      "string",
-							"minLength": 1,
-						},
-					},
-				},
-			},
-		},
-	}
-}
-
-func portableNoEchoSchema() map[string]any {
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"required":             []string{"translations"},
-		"properties": map[string]any{
-			"translations": map[string]any{
-				"type": "array",
-				"items": map[string]any{
-					"type":                 "object",
-					"additionalProperties": false,
-					"required":             []string{"id", "text"},
-					"properties": map[string]any{
-						"id": map[string]any{
-							"type": "integer",
-						},
-						"text": map[string]any{
-							"type":      "string",
-							"minLength": 1,
-						},
-					},
-				},
-			},
-		},
-	}
-}
-
 func classifyTranslationHTTPError(resp *http.Response, body []byte) error {
 	err := fmt.Errorf("OpenRouter status=%s body=%s", resp.Status, string(body))
 	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())

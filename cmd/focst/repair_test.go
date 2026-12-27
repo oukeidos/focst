@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oukeidos/focst/internal/gemini"
 	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 func TestShouldPrintRepairStats(t *testing.T) {
@@ -27,7 +27,7 @@ func TestShouldPrintRepairStats(t *testing.T) {
 
 	t.Run("usage_present", func(t *testing.T) {
 		result := pipeline.RepairResult{
-			Usage: gemini.UsageMetadata{TotalTokenCount: 42},
+			Usage: translation.UsageMetadata{TotalTokenCount: 42},
 		}
 		if !shouldPrintRepairStats(result) {
 			t.Fatalf("expected true when usage is present")
@@ -47,7 +47,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 	}()
 
 	args := []string{filepath.Join(t.TempDir(), "session.json")}
-	if err := os.WriteFile(args[0], []byte(`{"log_version":4,"model":"gemini-test","input_path":"in.srt","output_path":"out.srt","input_hash":"sha256:a","segments_checksum":"sha256:b","chunk_size":1,"concurrency":1,"source_lang":"ja","target_lang":"ko","failed_chunks":[0],"total_chunks":1,"status":"Failure"}`), 0600); err != nil {
+	if err := os.WriteFile(args[0], []byte(`{"log_version":8,"max_tokens":32768,"provider":"gemini","request_settings":{},"model":"gemini-test","input_path":"in.srt","output_path":"out.srt","input_hash":"sha256:a","segments_checksum":"sha256:b","chunk_size":1,"concurrency":1,"source_lang":"ja","target_lang":"ko","failed_chunks":[0],"total_chunks":1,"status":"Failure"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	opts := &repairOptions{modeOptions: modeOptions{envOnly: true}}
@@ -57,7 +57,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			return pipeline.RepairResult{}, errors.New("invalid recovery log")
 		}
 		statsCalls := 0
-		printRepairStatsFunc = func(_ *gemini.UsageMetadata, _ time.Duration, _ string) {
+		printRepairStatsFunc = func(_ *translation.UsageMetadata, _ time.Duration, _ string) {
 			statsCalls++
 		}
 
@@ -74,11 +74,11 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 		runRepairPipeline = func(_ context.Context, _ pipeline.Config) (pipeline.RepairResult, error) {
 			return pipeline.RepairResult{
 				Model: "gemini-3.8-flash",
-				Usage: gemini.UsageMetadata{TotalTokenCount: 100},
+				Usage: translation.UsageMetadata{TotalTokenCount: 100},
 			}, errors.New("repair failed after api calls")
 		}
 		statsCalls := 0
-		printRepairStatsFunc = func(_ *gemini.UsageMetadata, _ time.Duration, _ string) {
+		printRepairStatsFunc = func(_ *translation.UsageMetadata, _ time.Duration, _ string) {
 			statsCalls++
 		}
 
@@ -96,7 +96,7 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 			return pipeline.RepairResult{}, nil
 		}
 		statsCalls := 0
-		printRepairStatsFunc = func(_ *gemini.UsageMetadata, _ time.Duration, _ string) {
+		printRepairStatsFunc = func(_ *translation.UsageMetadata, _ time.Duration, _ string) {
 			statsCalls++
 		}
 

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oukeidos/focst/internal/gemini"
+	"github.com/oukeidos/focst/internal/translation"
 )
 
 type keyStubs struct {
@@ -172,7 +172,7 @@ func TestResolveAPIKey_PromptFallback(t *testing.T) {
 
 func TestPrintUsageStats_KnownModelPrintsEstimatedCost(t *testing.T) {
 	var output bytes.Buffer
-	usage := &gemini.UsageMetadata{
+	usage := &translation.UsageMetadata{
 		PromptTokenCount:     1_000_000,
 		CandidatesTokenCount: 1_000_000,
 		TotalTokenCount:      2_000_000,
@@ -187,7 +187,7 @@ func TestPrintUsageStats_KnownModelPrintsEstimatedCost(t *testing.T) {
 
 func TestPrintUsageStats_UnknownModelOmitsEstimatedCost(t *testing.T) {
 	var output bytes.Buffer
-	usage := &gemini.UsageMetadata{
+	usage := &translation.UsageMetadata{
 		PromptTokenCount:     100,
 		CandidatesTokenCount: 50,
 		TotalTokenCount:      150,

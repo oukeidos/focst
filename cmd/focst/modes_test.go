@@ -37,11 +37,39 @@ func mustCLI(t *testing.T, args ...string) string {
 	return out
 }
 
+func TestTranslationDefaults(t *testing.T) {
+	isolateCLI(t)
+	for _, tc := range []struct {
+		args   []string
+		effort string
+	}{
+		{nil, "high"},
+		{[]string{"--reasoning-effort="}, ""},
+		{[]string{"--openrouter-reasoning-enabled=false"}, ""},
+		{[]string{"--openrouter-reasoning-max-tokens=1024"}, ""},
+		{[]string{"--model=deepseek/deepseek-v4.1-flash-1214"}, ""},
+	} {
+		cmd := newRootCmd()
+		var opts translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &opts)
+		if err := cmd.ParseFlags(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+		if err != nil || cfg.Provider != "openrouter" || cfg.ReasoningEffort != tc.effort ||
+			(tc.args == nil && cfg.Model != "openai/gpt-6.2-sol") {
+			t.Fatalf("unexpected defaults for %v: %+v %v", tc.args, cfg, err)
+		}
+	}
+}
+
 func TestModeSelection(t *testing.T) {
 	isolateCLI(t)
-	if !strings.Contains(mustCLI(t, "config", "show"), "Effective mode: gemini") {
+	if !strings.Contains(mustCLI(t, "config", "show"), "Effective mode: openrouter") {
 		t.Fatal("fresh default")
 	}
+	mustCLI(t, "config", "set", "reasoning-effort", "low", "--mode", "openai")
 	mustCLI(t, "config", "set", "mode", "local")
 	mustCLI(t, "config", "set", "model", "local-saved")
 	mustCLI(t, "config", "set", "model", "cloud-saved", "--mode", "openrouter")
@@ -51,6 +79,8 @@ func TestModeSelection(t *testing.T) {
 		mode, model, effort string
 	}{
 		{nil, "local", "local-saved", ""},
+		{[]string{"--mode", "openai"}, "openai", "gpt-6.2-sol", "low"},
+		{[]string{"--mode", "openai", "--reasoning-effort="}, "openai", "gpt-6.2-sol", ""},
 		{[]string{"--mode", "openrouter"}, "openrouter", "cloud-saved", "high"},
 		{[]string{"--mode", "openrouter", "--model", "one-time", "--reasoning-effort="}, "openrouter", "one-time", ""},
 		{[]string{"--mode", "gemini"}, "gemini", "gemini-4-hydrogen", ""},
@@ -63,7 +93,7 @@ func TestModeSelection(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg, err := modeSettings(cmd, &opts.modeOptions, "")
-		if err != nil || cfg.Provider != tc.mode || cfg.Model != tc.model || cfg.OpenRouterReasoningEffort != tc.effort {
+		if err != nil || cfg.Provider != tc.mode || cfg.Model != tc.model || cfg.ReasoningEffort != tc.effort {
 			t.Fatalf("unexpected settings for %v: %+v %v", tc.args, cfg, err)
 		}
 	}
@@ -79,9 +109,9 @@ func TestRejectOptionsBeforeAuth(t *testing.T) {
 	stubs, restore := withKeyStubs(t, false, "", "", "")
 	defer restore()
 	for _, tc := range [][]string{
-		{"--thinking-level", "none"}, {"--model", "gemini-4-carbon", "--thinking-level", "xhigh"},
+		{"--mode", "gemini", "--thinking-level", "none"}, {"--mode", "gemini", "--model", "gemini-4-carbon", "--thinking-level", "xhigh"},
 		{"--mode", "local", "--thinking-level", "low"}, {"--mode", "openrouter", "--thinking-level", "high"},
-		{"--mode="}, {"--mode", "typo"}, {"--auto-glossary"}, {"--llama-server-mode", "start"}, {"--mode", "local", "--source-echo"}, {"--mode", "openrouter", "--no-prompt-cpl"}, {"--mode", "local", "--reasoning-effort", "high"}, {"--mode", "local", "--env-only"}, {"--post-polish"}, {"--auto-phrase-anchors"},
+		{"--mode="}, {"--mode", "typo"}, {"--mode", "openai", "--auto-glossary"}, {"--llama-server-mode", "start"}, {"--mode", "local", "--source-echo"}, {"--mode", "openrouter", "--no-prompt-cpl"}, {"--mode", "local", "--reasoning-effort", "high"}, {"--mode", "local", "--env-only"}, {"--post-polish"}, {"--auto-phrase-anchors"},
 	} {
 		for _, prefix := range [][]string{nil, {"translate"}} {
 			args := append(prefix, "in.srt", filepath.Join(dir, "out.srt"))
@@ -146,7 +176,7 @@ func TestOpenRouterNamesModelSelection(t *testing.T) {
 			t.Fatalf("model = %q, want %q, err = %v", cfg.Model, want, err)
 		}
 	}
-	check(false, "openai/gpt-5.6-sol")
+	check(false, "openai/gpt-6.2-sol")
 	check(true, "openai/gpt-6.2-sol")
 	saved.OpenRouter.Model = "custom/translation"
 	check(true, "openai/gpt-6.2-sol")
@@ -158,6 +188,7 @@ func TestOpenRouterNamesModelSelection(t *testing.T) {
 
 func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 	dir := isolateCLI(t)
+	mustCLI(t, "config", "set", "mode", "gemini")
 	t.Setenv("GEMINI_API_KEY", "test-key")
 	input := filepath.Join(dir, "in.srt")
 	if err := os.WriteFile(input, []byte("1\n00:00:01,000 --> 00:00:02,000\nHello\nworld\n"), 0600); err != nil {
@@ -202,10 +233,10 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 			t.Errorf("request %d: thinkingConfig = %s, want level %q", i, raw, cases[i].level)
 		}
 		req := body.Contents[0].Parts[0].Text
-		if !strings.Contains(req, `"lines":["Hello","world"]`) || strings.Contains(req, "source_text") {
+		if !strings.Contains(req, `"source_text":"Hello\nworld"`) || strings.Contains(req, `"lines"`) {
 			t.Errorf("wrong request %s", req)
 		}
-		content := `{"translations":[{"id":1,"line1":"안녕","line2":"세상"}]}`
+		content := `{"translations":[{"id":1,"text":"안녕\n세상"}]}`
 		payload := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[{"text":%q}]},"finishReason":"STOP"}]}`, content)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(payload)), Request: r}, nil
 	})})()
@@ -244,14 +275,9 @@ func TestCLIGeminiDefaultAndOverride(t *testing.T) {
 }
 
 func TestCLILocalEchoAndRepair(t *testing.T) {
-	for _, v := range []int{5, 7} {
-		t.Run(fmt.Sprintf("v%d", v), func(t *testing.T) { testLocalRepair(t, v) })
-	}
-}
-func testLocalRepair(t *testing.T, version int) {
 	dir := isolateCLI(t)
 	input, output := filepath.Join(dir, "in.srt"), filepath.Join(dir, "out.srt")
-	if err := os.WriteFile(input, []byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nWorld\n"), 0600); err != nil {
+	if err := os.WriteFile(input, []byte("1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nWorld\nAgain\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
@@ -287,9 +313,12 @@ func testLocalRepair(t *testing.T, version int) {
 		row := req.Target[0]
 		n := calls.Add(1)
 		if n == 2 {
-			row.SourceText = "drift"
+			if row.SourceText != "World\nAgain" {
+				t.Error("local source lost line break")
+			}
+			row.SourceText = "World Again"
 		}
-		content, _ := json.Marshal(translation.ResponseData{Translations: []translation.TranslatedSegment{{ID: row.ID, SourceText: row.SourceText, Text: fmt.Sprintf("번역%d", n)}}})
+		content, _ := json.Marshal(translation.ResponseData{Translations: []translation.TranslatedSegment{{ID: row.ID, SourceText: row.SourceText, Text: fmt.Sprintf("번역%d\n두 번째 줄", n)}}})
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q}}]}`, string(content))
 	}))
 	defer server.Close()
@@ -305,26 +334,14 @@ func testLocalRepair(t *testing.T, version int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if log.Provider != "local" || log.LogVersion != 7 || log.Concurrency != 1 || !log.RequestSettings.SourceEcho || len(log.FailedChunks) != 1 {
+	if log.Provider != "local" || log.LogVersion != recovery.CurrentLogVersion || log.Concurrency != 1 || !log.RequestSettings.SourceEcho || len(log.FailedChunks) != 1 {
 		t.Fatalf("invalid log: %+v", log)
-	}
-	if version == 5 {
-		log.LogVersion = 5
-		log.Provider = "llama.cpp"
-		log.RequestSettings = nil
-		data, err := json.Marshal(log)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(logPath, data, 0600); err != nil {
-			t.Fatal(err)
-		}
 	}
 	mustCLI(t, "config", "set", "model", "new-model")
 	mustCLI(t, "config", "set", "mode", "openrouter")
 	mustCLI(t, "repair", logPath, "--llama-base-url", endpoint)
 	data, err := os.ReadFile(output)
-	if err != nil || !strings.Contains(string(data), "번역1") || !strings.Contains(string(data), "번역3") || calls.Load() != 3 {
+	if err != nil || !strings.Contains(string(data), "번역1") || !strings.Contains(string(data), "번역3\n두 번째 줄") || calls.Load() != 3 {
 		t.Fatal(string(data), err, calls.Load())
 	}
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
@@ -387,5 +404,65 @@ func TestLocalDoesNotFollowRedirects(t *testing.T) {
 	res.Body.Close()
 	if calls.Load() != 0 {
 		t.Fatal("followed redirect")
+	}
+}
+
+func TestDirectOpenAITranslationAndRepair(t *testing.T) {
+	dir := isolateCLI(t)
+	t.Setenv("OPENAI_API_KEY", "openai-test")
+	t.Setenv("OPENROUTER_API_KEY", "wrong-service")
+	t.Setenv("GEMINI_API_KEY", "wrong-service")
+	input, output := filepath.Join(dir, "in.srt"), filepath.Join(dir, "out.srt")
+	if err := os.WriteFile(input, []byte("1\n00:00:01,000 --> 00:00:03,000\n君は？\n私？\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: mockAPITransport(func(r *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		if r.URL.String() != "https://api.openai.com/v1/responses" || r.Header.Get("Authorization") != "Bearer openai-test" {
+			return nil, fmt.Errorf("wrong endpoint or credential")
+		}
+		var req struct {
+			Model     string
+			Input     []struct{ Role, Content string }
+			Tools     []any
+			Reasoning struct{ Effort string }
+			Max       int `json:"max_output_tokens"`
+			Text      struct {
+				Format struct {
+					Type   string
+					Strict bool
+					Schema json.RawMessage
+				}
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return nil, err
+		}
+		if req.Model != "gpt-6-luna" || req.Max != 16384 || len(req.Tools) != 0 || req.Reasoning.Effort != "high" || len(req.Input) != 2 || req.Input[0].Role != "system" || req.Input[1].Role != "user" || !strings.Contains(req.Input[0].Content, "Keep each line to 16 characters") || !strings.Contains(req.Input[1].Content, `"source_text":"君は？\n私？"`) || !req.Text.Format.Strict || req.Text.Format.Type != "json_schema" || strings.Contains(string(req.Text.Format.Schema), "source_text") {
+			t.Errorf("incorrect request: %+v", req)
+		}
+		resp := `{"status":"completed","output":[{"type":"reasoning"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"translations\":[{\"id\":1,\"text\":\"넌?\\n내가?\"}]}"}]}],"usage":{"input_tokens":120,"output_tokens":40,"total_tokens":160,"input_tokens_details":{"cached_tokens":40},"output_tokens_details":{"reasoning_tokens":12}}}`
+		if n == 1 {
+			resp = strings.Replace(resp, "completed", "incomplete", 1)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(resp)), Header: make(http.Header), Request: r}, nil
+	})})()
+	_, err := executeCommand(t, "translate", input, output, "--mode", "openai", "--model", "openai/gpt-6-luna", "--env-only", "--prompt-cpl", "--max-tokens", "16384", "--no-preprocess", "--no-postprocess", "--concurrency", "1", "--translation-retry-attempts", "1")
+	if err == nil {
+		t.Fatal("incomplete response accepted")
+	}
+	path := filepath.Join(dir, "out_recovery.json")
+	log, err := recovery.LoadSessionLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !log.PromptCPL || log.Provider != "openai" || log.RequestSettings.SourceEcho || log.Model != "gpt-6-luna" {
+		t.Fatalf("wrong recovery: %+v", log)
+	}
+	mustCLI(t, "repair", path, "--env-only", "--force-repair")
+	data, err := os.ReadFile(output)
+	if err != nil || !strings.Contains(string(data), "넌?\n내가?") || calls.Load() != 2 {
+		t.Fatal(err, string(data), calls.Load())
 	}
 }

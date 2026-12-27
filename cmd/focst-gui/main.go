@@ -935,17 +935,11 @@ func (a *focstApp) showSettingsWindow() {
 		}
 	}
 
-	retryCheck := widget.NewCheck("Retry on Long Lines", func(b bool) {
-		a.config.RetryOnLongLines = b
+	promptCPLCheck := widget.NewCheck("Request a character limit per line", func(b bool) {
+		a.config.PromptCPL = b
 		a.saveConfig()
 	})
-	retryCheck.SetChecked(a.config.RetryOnLongLines)
-
-	promptCPLCheck := widget.NewCheck("Prompt CPL Enforcement", func(b bool) {
-		a.config.NoPromptCPL = !b
-		a.saveConfig()
-	})
-	promptCPLCheck.SetChecked(!a.config.NoPromptCPL)
+	promptCPLCheck.SetChecked(a.config.PromptCPL)
 
 	preprocessCheck := widget.NewCheck("Preprocessing", func(b bool) {
 		a.config.NoPreprocess = !b
@@ -991,8 +985,7 @@ func (a *focstApp) showSettingsWindow() {
 		a.config.ChunkSize = 100
 		a.config.Concurrency = 7
 		a.config.ContextSize = 5
-		a.config.RetryOnLongLines = false
-		a.config.NoPromptCPL = false
+		a.config.PromptCPL = false
 		a.config.NoPreprocess = false
 		a.config.NoPostprocess = false
 		a.config.NoLangPreprocess = false
@@ -1003,8 +996,8 @@ func (a *focstApp) showSettingsWindow() {
 		chunkEntry.SetText("100")
 		concurrencyEntry.SetText("7")
 		contextEntry.SetText("5")
-		retryCheck.SetChecked(false)
-		promptCPLCheck.SetChecked(true)
+
+		promptCPLCheck.SetChecked(false)
 		preprocessCheck.SetChecked(true)
 		langPreprocessCheck.SetChecked(true)
 		postprocessCheck.SetChecked(true)
@@ -1032,7 +1025,7 @@ func (a *focstApp) showSettingsWindow() {
 
 	rightCol := container.NewVBox(
 		widget.NewLabelWithStyle("Processing Toggles", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		retryCheck,
+
 		promptCPLCheck,
 		preprocessCheck,
 		langPreprocessCheck,

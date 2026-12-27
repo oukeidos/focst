@@ -131,7 +131,7 @@ func TestSessionLog_Validate_Security(t *testing.T) {
 	}
 
 	validLog := &SessionLog{
-		LogVersion:       4,
+		LogVersion: CurrentLogVersion, MaxTokens: 32768, Provider: "gemini", RequestSettings: &RequestSettings{},
 		InputPath:        "input.srt",
 		OutputPath:       "output.srt", // Relative path (valid)
 		InputHash:        "sha256:dummy",
@@ -245,9 +245,10 @@ func TestRecoveryProviderVersions(t *testing.T) {
 		v              int
 		provider, want string
 	}{
-		{0, "", "gemini"}, {4, "", "gemini"}, {4, "local", ""}, {5, "", ""}, {5, "llama.cpp", "local"}, {5, "openrouter", "openrouter"}, {6, "local", ""}, {6, "openrouter", "openrouter"}, {7, "", ""}, {7, "local", "local"}, {7, "gemini", "gemini"}, {7, "openrouter", "openrouter"}, {8, "gemini", ""},
+		{0, "", ""}, {4, "gemini", ""}, {5, "llama.cpp", ""}, {6, "openrouter", ""}, {7, "gemini", ""}, {7, "openrouter", ""}, {7, "local", ""},
+		{8, "", ""}, {8, "local", "local"}, {8, "gemini", "gemini"}, {8, "openrouter", "openrouter"}, {8, "openai", "openai"}, {9, "openai", ""},
 	} {
-		log := SessionLog{LogVersion: tc.v, Provider: tc.provider, InputPath: "in.srt", OutputPath: "out.srt", InputHash: "sha256:a", SegmentsChecksum: "sha256:b", Model: "gemini-test", ChunkSize: 1, Concurrency: 1, SourceLang: "ja", TargetLang: "ko", FailedChunks: []int{0}, TotalChunks: 1, Status: "Failure"}
+		log := SessionLog{LogVersion: tc.v, MaxTokens: 32768, Provider: tc.provider, InputPath: "in.srt", OutputPath: "out.srt", InputHash: "sha256:a", SegmentsChecksum: "sha256:b", Model: "gemini-test", ChunkSize: 1, Concurrency: 1, SourceLang: "ja", TargetLang: "ko", FailedChunks: []int{0}, TotalChunks: 1, Status: "Failure"}
 		if tc.v >= 6 {
 			log.RequestSettings = &RequestSettings{SourceEcho: tc.provider == "local"}
 		}
@@ -261,9 +262,14 @@ func TestRecoveryProviderVersions(t *testing.T) {
 		if err != nil || log.Provider != tc.want {
 			t.Errorf("v%d/%q: got %q %v", tc.v, tc.provider, log.Provider, err)
 		}
-		log.PhraseAnchorsPromptVersion = "old"
-		if err := log.Validate(); err == nil || !strings.Contains(err.Error(), "Phrase Anchors") {
-			t.Errorf("legacy artifact dependency: %v", err)
+		log.MaxTokens = 0
+		if err := log.Validate(); err == nil {
+			t.Errorf("accepted missing token limit for %s", tc.provider)
+		}
+		log.MaxTokens = 32768
+		log.RequestSettings.SourceEcho = !log.RequestSettings.SourceEcho
+		if err := log.Validate(); err == nil {
+			t.Errorf("accepted invalid echo setting for %s", tc.provider)
 		}
 	}
 }

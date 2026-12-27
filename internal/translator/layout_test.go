@@ -1,0 +1,61 @@
+package translator
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/oukeidos/focst/internal/language"
+	"github.com/oukeidos/focst/internal/srt"
+	"github.com/oukeidos/focst/internal/translation"
+)
+
+func TestLayoutAndContext(t *testing.T) {
+	rows := []srt.Segment{
+		{ID: 1, Lines: []string{"前", "文"}},
+		{ID: 2, Lines: []string{"君は？", "私？"}},
+		{ID: 3, Lines: []string{"後", "文"}},
+	}
+	for _, tt := range []struct {
+		name       string
+		local, cpl bool
+	}{{"C", false, false}, {"D", false, true}, {"L3", true, false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			out := translation.TranslatedSegment{ID: 2, Text: "  넌?\n내가?\\n아주 긴 문장이라 세 번째 줄이더라도 자르지 않아요   "}
+			if tt.local {
+				out.SourceText = "君は？\n私？"
+			}
+			c := &stubClient{Response: &translation.ResponseData{Translations: []translation.TranslatedSegment{out}}}
+			tr, err := NewTextTranslator(c, 1, 1, 1, language.Languages["ja"], language.Languages["ko"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr.SetSourceEchoRequired(tt.local)
+			tr.SetPromptCPL(tt.cpl)
+			tr.SetNamesMapping(map[string]string{"山田": "야마다"})
+			result, failed, err := tr.TranslateChunks(context.Background(), rows, []int{1}, nil)
+			if err != nil || len(failed) > 0 {
+				t.Fatal(err, failed)
+			}
+			if !reflect.DeepEqual(result[1].Lines, []string{"넌?", "내가?", "아주 긴 문장이라 세 번째 줄이더라도 자르지 않아요"}) {
+				t.Fatalf("output changed: %+v", result)
+			}
+			r := c.Request
+			if r.ContextBefore[0].SourceText != "前\n文" || r.Target[0].SourceText != "君は？\n私？" || r.ContextAfter[0].SourceText != "後\n文" {
+				t.Fatalf("wrong input %+v", r)
+			}
+			if strings.Contains(c.Prompt, "one-line") || strings.Contains(c.Prompt, "line1") || strings.Count(c.Prompt, "Use at most two lines") != 1 || !strings.Contains(c.Prompt, "山田 -> 야마다") || !strings.Contains(c.Prompt, `Do NOT use "/" as a line-break substitute`) || strings.Contains(c.Prompt, "Keep each line to 16 characters or fewer, including spaces.") != tt.cpl || strings.Contains(c.Prompt, "first copy the exact target") != tt.local {
+				t.Fatal(c.Prompt)
+			}
+			if tt.local {
+				for _, echo := range []string{"君は？ 私？", "君は？\n私？ ", ""} {
+					c.Response.Translations[0].SourceText = echo
+					if _, err := tr.mergeResults(rows[1:2], c.Response); err == nil {
+						t.Errorf("accepted %q", echo)
+					}
+				}
+			}
+		})
+	}
+}

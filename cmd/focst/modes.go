@@ -21,7 +21,7 @@ type modeOptions struct {
 	mode, baseURL, modelName                                                       string
 	geminiThinkingLevel                                                            string
 	openRouterAPIKey, openRouterEnvFile, openRouterHTTPReferer, openRouterAppTitle string
-	openRouterReasoningEnabled, openRouterReasoningEffort                          string
+	openRouterReasoningEnabled, reasoningEffort                                    string
 	openRouterReasoningMaxTokens                                                   int
 	allowEnv, envOnly                                                              bool
 }
@@ -31,7 +31,7 @@ func flagChanged(cmd *cobra.Command, name string) bool {
 }
 
 func addModeFlags(cmd *cobra.Command, o *modeOptions) {
-	cmd.Flags().StringVar(&o.mode, "mode", "", "Translation mode: gemini (default), openrouter, local")
+	cmd.Flags().StringVar(&o.mode, "mode", "", "Translation mode: openrouter (default), gemini, openai, local")
 	addProviderFlags(cmd, o)
 }
 
@@ -53,7 +53,7 @@ func addProviderFlags(cmd *cobra.Command, o *modeOptions) {
 	modelDefault := ""
 	isTranslation := cmd.Name() == "translate" || cmd.Name() == "focst"
 	if isTranslation {
-		modelDefault = metadata.DefaultGeminiModel
+		modelDefault = openrouter.DefaultModel
 	}
 	if isTranslation || cmd.Name() == "repair" {
 		f.StringVar(&o.geminiThinkingLevel, "thinking-level", "", "Thinking level (model-dependent): "+strings.Join(metadata.GeminiThinkingLevels(""), ", ")+" (empty uses the model default)")
@@ -68,7 +68,7 @@ func addProviderFlags(cmd *cobra.Command, o *modeOptions) {
 	f.StringVar(&o.openRouterAppTitle, "openrouter-app-title", "", "Optional X-Title attribution (default focst)")
 	if cmd.Name() != "names" {
 		f.StringVar(&o.openRouterReasoningEnabled, "openrouter-reasoning-enabled", "", "Reasoning enabled: true, false, or empty")
-		f.StringVar(&o.openRouterReasoningEffort, "reasoning-effort", "", "Effort for this run: none, minimal, low, medium, high, xhigh, max; empty omits the API field")
+		f.StringVar(&o.reasoningEffort, "reasoning-effort", "", "Effort for this run: none, minimal, low, medium, high, xhigh, max; empty omits the API field")
 		f.IntVar(&o.openRouterReasoningMaxTokens, "openrouter-reasoning-max-tokens", 0, "Reasoning token budget; 0 omits the field")
 	}
 	if cmd.Name() != "names" {
@@ -92,19 +92,19 @@ func resolveCloudSettings(cmd *cobra.Command, o *modeOptions, forNames bool, con
 	if flagChanged(cmd, "model") {
 		c.Model = firstNonempty(o.modelName, defaultModel)
 	}
-	c.OpenRouterReasoningEffort = o.openRouterReasoningEffort
+	c.ReasoningEffort = o.reasoningEffort
 	if !flagChanged(cmd, "reasoning-effort") {
-		c.OpenRouterReasoningEffort = saved.ReasoningEffort
+		c.ReasoningEffort = saved.ReasoningEffort
 	}
 	c.OpenRouterReasoningEnabled, err = parseOptionalBoolFlag(o.openRouterReasoningEnabled, "--openrouter-reasoning-enabled")
 	if err != nil {
 		return c, err
 	}
 	c.OpenRouterReasoningMaxTokens = o.openRouterReasoningMaxTokens
-	switch c.OpenRouterReasoningEffort {
+	switch c.ReasoningEffort {
 	case "", "max", "xhigh", "high", "medium", "low", "minimal", "none":
 	default:
-		return c, fmt.Errorf("invalid reasoning effort %q", c.OpenRouterReasoningEffort)
+		return c, fmt.Errorf("invalid reasoning effort %q", c.ReasoningEffort)
 	}
 	if c.OpenRouterReasoningMaxTokens < 0 {
 		return c, fmt.Errorf("reasoning token budget cannot be negative")
@@ -116,8 +116,8 @@ func authorize(c *pipeline.Config, o *modeOptions) error {
 	switch c.Provider {
 	case pipeline.ProviderLocal:
 		return nil
-	case pipeline.ProviderGemini:
-		key, _, err := resolveAPIKey("gemini", o.allowEnv, o.envOnly)
+	case pipeline.ProviderGemini, pipeline.ProviderOpenAI:
+		key, _, err := resolveAPIKey(c.Provider, o.allowEnv, o.envOnly)
 		c.APIKey = key
 		return err
 	case pipeline.ProviderOpenRouter:
@@ -198,7 +198,7 @@ func resolveCloudKey(o *modeOptions) (string, map[string]string, error) {
 
 func effectiveMode(cmd *cobra.Command, explicit, saved string) (string, error) {
 	if !flagChanged(cmd, "mode") {
-		explicit = firstNonempty(saved, pipeline.ProviderGemini)
+		explicit = firstNonempty(saved, pipeline.ProviderOpenRouter)
 	}
 	return explicit, userconfig.CheckMode(explicit)
 }
@@ -206,21 +206,23 @@ func effectiveMode(cmd *cobra.Command, explicit, saved string) (string, error) {
 // Label flags and enforce the same restrictions before requesting credentials.
 func flagModes(name string) string {
 	switch name {
-	case "retry-on-long-line", "no-prompt-cpl", "thinking-level":
+	case "thinking-level":
 		return "gemini"
 	case "llama-base-url", "llama-server-mode", "llama-server-bin", "model-path", "llama-host", "llama-port", "ctx-size", "parallel", "threads", "cache-ram", "llama-arg", "keep-llama-server", "llama-load-timeout", "llama-log-file":
 		return "local"
-	case "reasoning-effort", "source-echo", "no-source-echo", "legacy-log-defaults":
-		return "openrouter"
-	case "max-tokens", "translation-timeout", "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
+	case "reasoning-effort":
+		return "openrouter/openai"
+	case "prompt-cpl":
+		return "openrouter/gemini/openai"
+	case "translation-timeout", "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
 		return "openrouter/local"
 	case "allow-env", "env-only":
-		return "gemini/openrouter"
+		return "gemini/openrouter/openai"
 	}
 	if strings.HasPrefix(name, "openrouter-") {
 		return "openrouter"
 	}
-	if strings.HasPrefix(name, "glossary-") || strings.HasPrefix(name, "translation-retry-") {
+	if strings.HasPrefix(name, "glossary-") {
 		return "openrouter/local"
 	}
 	return ""
@@ -253,7 +255,7 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 	if err := checkFlags(cmd, mode); err != nil {
 		return cfg, err
 	}
-	if mode == pipeline.ProviderGemini && cmd.Parent() != nil && (cmd.Parent().Name() == "glossary" || cmd.Parent().Name() == "residue") {
+	if (mode == pipeline.ProviderGemini || mode == pipeline.ProviderOpenAI) && cmd.Parent() != nil && (cmd.Parent().Name() == "glossary" || cmd.Parent().Name() == "residue") {
 		return cfg, fmt.Errorf("choose --mode openrouter or local for this operation")
 	}
 	cfg.Provider = mode
@@ -262,7 +264,20 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 	}
 	switch mode {
 	case pipeline.ProviderOpenRouter:
-		return resolveCloudSettings(cmd, o, false, saved)
+		cfg, err = resolveCloudSettings(cmd, o, false, saved)
+	case pipeline.ProviderOpenAI:
+		cfg.Model = firstNonempty(saved.OpenAI.Model, metadata.DefaultOpenAITranslationModel)
+		if flagChanged(cmd, "model") {
+			cfg.Model = o.modelName
+		}
+		cfg.Model = strings.TrimPrefix(cfg.Model, "openai/")
+		if cfg.Model == "" {
+			return cfg, fmt.Errorf("empty OpenAI model ID")
+		}
+		cfg.ReasoningEffort = saved.OpenAI.ReasoningEffort
+		if flagChanged(cmd, "reasoning-effort") {
+			cfg.ReasoningEffort = o.reasoningEffort
+		}
 	case pipeline.ProviderGemini:
 		cfg.Model = firstNonempty(saved.Gemini.Model, metadata.DefaultGeminiModel)
 		if flagChanged(cmd, "model") {
@@ -272,6 +287,10 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 			cfg.GeminiThinkingLevel = o.geminiThinkingLevel
 		} else if recorded == "" {
 			cfg.GeminiThinkingLevel = saved.Gemini.ThinkingLevel
+		}
+		cfg.Model = strings.TrimPrefix(cfg.Model, "google/")
+		if cfg.Model == "" {
+			return cfg, fmt.Errorf("empty Gemini model ID")
 		}
 		model := cfg.Model
 		if recorded != "" && !flagChanged(cmd, "model") {
@@ -289,5 +308,23 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 		cfg.LlamaServer, err = buildLlamaLaunchConfig(cmd, o.llama, cfg.Model, o.baseURL, saved.Local)
 		cfg.BaseURL = cfg.LlamaServer.BaseURL
 	}
+	if recorded == "" && (cmd.Name() == "translate" || cmd.Name() == "focst") {
+		applyTranslationDefaults(cmd, &cfg)
+	}
 	return cfg, err
+}
+
+// Explicit omission, a saved preference or a separate reasoning budget takes precedence.
+func applyTranslationDefaults(cmd *cobra.Command, cfg *pipeline.Config) {
+	if cfg.Provider != pipeline.ProviderOpenRouter && cfg.Provider != pipeline.ProviderOpenAI {
+		return
+	}
+	if flagChanged(cmd, "reasoning-effort") || cfg.ReasoningEffort != "" ||
+		cfg.OpenRouterReasoningEnabled != nil || cfg.OpenRouterReasoningMaxTokens != 0 {
+		return
+	}
+	switch strings.TrimPrefix(cfg.Model, "openai/") {
+	case metadata.DefaultOpenAITranslationModel, "gpt-6-luna":
+		cfg.ReasoningEffort = "high"
+	}
 }
