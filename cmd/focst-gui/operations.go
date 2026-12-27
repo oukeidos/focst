@@ -194,10 +194,10 @@ func (a *focstApp) startRepair(path string) {
 			return
 		}
 		if cfg.Model != log.Model {
-			dialog.ShowError(fmt.Errorf("select a trusted local profile for %s before resuming", log.Model), a.window)
+			dialog.ShowError(fmt.Errorf("select a trusted local preset for %s before resuming", log.Model), a.window)
 			return
 		}
-		extra = "\nProfile   " + s.Profile
+		extra = "\nPreset    " + s.Profile
 		if log.RequestSettings.LocalProfile != "" && s.Profile != log.RequestSettings.LocalProfile {
 			extra += "\nPrevious   " + log.RequestSettings.LocalProfile
 		}

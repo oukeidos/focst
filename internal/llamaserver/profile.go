@@ -3,9 +3,12 @@ package llamaserver
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/oukeidos/focst/internal/files"
@@ -87,6 +90,50 @@ func (l LaunchConfig) ValidateCapacity(concurrency, maxTokens int) error {
 }
 
 type Profiles map[string]Profile
+
+func (p Profiles) Names() []string { return slices.Sorted(maps.Keys(p)) }
+
+func (p Profiles) CheckName(name, replacing string) error {
+	if strings.EqualFold(name, "gemma-31b") {
+		return fmt.Errorf("reserved preset name")
+	}
+	return userconfig.CheckPresetName(p, name, replacing)
+}
+
+// Change replaces one preset only after validation and a successful write.
+// A blank source creates a preset. A blank destination removes its settings.
+func (p Profiles) Change(from, to string, value Profile) error {
+	current, err := LoadProfiles()
+	if err != nil {
+		return err
+	}
+	if p == nil || !reflect.DeepEqual(current, p) {
+		return fmt.Errorf("local presets changed on disk, reopen Settings")
+	}
+	if _, ok := p[from]; from != "" && !ok {
+		return fmt.Errorf("unknown local preset %q", from)
+	}
+	if to != "" || from == "" {
+		if err := p.CheckName(to, from); err != nil {
+			return err
+		}
+		if err := value.Validate(); err != nil {
+			return err
+		}
+		current[to] = value
+	}
+	if from != to {
+		delete(current, from)
+	}
+	if err := SaveProfiles(current); err != nil {
+		return err
+	}
+	delete(p, from)
+	if to != "" {
+		p[to] = value
+	}
+	return nil
+}
 
 func profilesPath() (string, error) {
 	path, err := userconfig.DefaultPath()

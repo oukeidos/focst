@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -155,8 +158,9 @@ func TestRouteDraftsAndProfilePreservation(t *testing.T) {
 	if !p.flushFor("local") || p.flushFor("cloud") {
 		t.Fatal("hidden cloud validation")
 	}
-	widgets[*settingEntry](p.content)[1].SetText("demo-change")
-	press(t, p.content, "Save profile")
+	alias := widgets[*settingEntry](p.content)[0]
+	alias.SetText("demo-change")
+	alias.FocusLost()
 	profiles, err := llamaserver.LoadProfiles()
 	got := profiles["demo"].Launch
 	if err != nil || got.ModelAlias != "demo-change" || got.Threads != 6 || got.CacheRAM != l.CacheRAM || got.Host != l.Host || got.LogFile != l.LogFile {
@@ -344,5 +348,100 @@ func TestNewCloudPresetDialog(t *testing.T) {
 	actual, err := pipeline.LoadSavedPresets()
 	if err != nil || len(actual) != 4 || actual["Original"] != original {
 		t.Fatal(actual, err)
+	}
+}
+
+func TestLocalPresetLifecycle(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	p := a.panel
+	press(t, p.content, "Local")
+	picker := widgets[*settingSelect](p.content)[0]
+	canvas := p.window.Canvas()
+	overlay := func() fyne.CanvasObject {
+		t.Helper()
+		pop, ok := canvas.Overlays().Top().(*widget.PopUp)
+		if !ok {
+			t.Fatal("missing preset dialog")
+		}
+		return pop.Content
+	}
+	if picker.Selected != "" || !slices.Equal(picker.Options, []string{"New preset…"}) {
+		t.Fatal(picker.Options)
+	}
+	picker.SetSelected("New preset…")
+	pop := overlay()
+	canvas.Focused().(*widget.Entry).SetText("Gemma")
+	modes := widgets[*settingSelect](pop)
+	modes[1].SetSelected(llamaserver.GemmaProfile)
+	fields := widgets[*settingEntry](pop)
+	path := filepath.Join(t.TempDir(), "model.gguf")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fields[0].SetText(path)
+	press(t, pop, "Create")
+	if canvas.Overlays().Top() == nil || a.config.Selection.Profile != "" {
+		t.Fatal("accepted missing MTP path")
+	}
+	fields[1].SetText("draft.gguf")
+	press(t, pop, "Create")
+	want := llamaserver.Gemma31B()
+	want.Launch.ModelPath = path
+	want.Launch.MTPPath = "draft.gguf"
+	check := func(name string, count int) {
+		t.Helper()
+		stored, err := llamaserver.LoadProfiles()
+		sel := loadSelection(app.Preferences())
+		if err != nil || len(stored) != count || !sel.Local || sel.Profile != name || picker.Selected != name || !reflect.DeepEqual(stored[name], want) {
+			t.Fatal(stored, err, sel, picker.Selected)
+		}
+	}
+	check("Gemma", 1)
+	picker.SetSelected("New preset…")
+	press(t, overlay(), "Cancel")
+	check("Gemma", 1)
+	copyOrRename := func(action, name string) {
+		t.Helper()
+		press(t, p.content, action)
+		e := canvas.Focused().(*widget.Entry)
+		e.SetText(name)
+		e.OnSubmitted(name)
+	}
+	copyOrRename("Save as…", "Copy")
+	check("Copy", 2)
+	copyOrRename("Rename", "Renamed")
+	check("Renamed", 2)
+	fields = widgets[*settingEntry](p.content)
+	fields[0].SetText("")
+	fields[0].FocusLost()
+	if p.flushFor("local") {
+		t.Fatal("invalid alias committed")
+	}
+	check("Renamed", 2)
+	fields[0].SetText("updated")
+	fields[0].TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	want.Launch.ModelAlias = "updated"
+	check("Renamed", 2)
+	widgets[*settingCheck](p.content)[0].SetChecked(false)
+	want.Launch.MTP = false
+	check("Renamed", 2)
+	del := func() {
+		press(t, p.content, "Delete")
+		press(t, overlay(), "Delete")
+	}
+	del()
+	want.Launch.MTP = true
+	want.Launch.ModelAlias = llamaserver.Gemma31B().Launch.ModelAlias
+	check("Gemma", 1)
+	del()
+	want = llamaserver.Profile{}
+	check("", 0)
+	if _, err := a.config.Selection.config(); err == nil {
+		t.Fatal("last preset deletion allowed translation")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
 	}
 }

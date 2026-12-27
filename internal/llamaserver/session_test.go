@@ -27,9 +27,13 @@ func TestSessionOwnershipAndReuse(t *testing.T) {
 	defer srv.Close()
 	launcher := &fakeLauncher{}
 	s := NewSession(launcher)
-	c := LaunchConfig{Mode: ModeStart, ModelAlias: "demo", BaseURL: srv.URL}
+	c := LaunchConfig{Mode: ModeStart, ModelAlias: "demo", BaseURL: srv.URL, Profile: "before"}
 	if _, err := s.Start(ctx, c); err != nil {
 		t.Fatal(err)
+	}
+	c.Profile = "after"
+	if s.NeedsRestart(c) {
+		t.Fatal("renaming a preset requires a restart")
 	}
 	_, release, err := s.Ensure(ctx, c)
 	if err != nil || launcher.starts != 1 {
@@ -42,6 +46,9 @@ func TestSessionOwnershipAndReuse(t *testing.T) {
 		t.Fatal(launcher, err)
 	}
 	c.CtxSize = 8192
+	if !s.NeedsRestart(c) {
+		t.Fatal("changed context did not request a restart")
+	}
 	_, release, err = s.Ensure(ctx, c)
 	if err != nil || launcher.stops != 1 || launcher.starts != 2 {
 		t.Fatal(launcher, err)

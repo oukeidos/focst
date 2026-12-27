@@ -26,6 +26,26 @@ func NewSession(manager Manager) *Session {
 	return &Session{manager: manager}
 }
 
+// Only the presence of a preset affects whether launch defaults are inherited.
+// Renaming a preset, changing the readiness timeout or toggling keep-alive
+// doesn't change the process that is already running.
+func sameLaunch(a, b LaunchConfig) bool {
+	if a.Profile != "" && b.Profile != "" {
+		a.Profile, b.Profile = "", ""
+	}
+	a.KeepAlive, b.KeepAlive = false, false
+	a.LoadTimeout, b.LoadTimeout = 0, 0
+	return reflect.DeepEqual(a, b)
+}
+
+func (s *Session) NeedsRestart(c LaunchConfig) bool {
+	if !s.mu.TryLock() {
+		return false
+	}
+	defer s.mu.Unlock()
+	return s.stop != nil && !s.current.Exited() && !sameLaunch(c, s.settings)
+}
+
 func (s *Session) Ensure(ctx context.Context, c LaunchConfig) (ManagedServer, func(context.Context) error, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -39,7 +59,7 @@ func (s *Session) Ensure(ctx context.Context, c LaunchConfig) (ManagedServer, fu
 	keep := c.KeepAlive
 	c.KeepAlive = false
 	if s.stop != nil {
-		if !s.current.Exited() && reflect.DeepEqual(c, s.settings) {
+		if !s.current.Exited() && sameLaunch(c, s.settings) {
 			if err := s.check(ctx); err != nil {
 				return ManagedServer{}, nil, err
 			}

@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -104,7 +103,7 @@ func (a *focstApp) routeLabel() string {
 	s := a.config.Selection
 	if s.Local {
 		if s.Profile == "" {
-			return "Select profile · Local"
+			return "Select preset · Local"
 		}
 		return shorten(s.Profile, 22) + " · Local"
 	}
@@ -201,12 +200,7 @@ func (a *focstApp) quickItems() ([]*fyne.MenuItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for name := range profiles {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
+	for _, name := range profiles.Names() {
 		s := current
 		s.Local = true
 		s.Profile = name

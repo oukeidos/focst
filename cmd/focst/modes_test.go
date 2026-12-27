@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/httpclient"
+	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/translation"
@@ -615,5 +616,28 @@ func TestSavedCloudPresetCLI(t *testing.T) {
 	}
 	if _, err := resolve("--preset", "Sol default", "--mode", "gemini"); err == nil {
 		t.Fatal("allowed another provider")
+	}
+}
+
+func TestLocalPresetFlagAliases(t *testing.T) {
+	isolateCLI(t)
+	profile := llamaserver.DefaultProfile()
+	profile.Launch.Mode = llamaserver.ModeExternal
+	profile.Launch.ModelAlias = "my-model"
+	if err := llamaserver.SaveProfiles(llamaserver.Profiles{"My preset": profile}); err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--local-preset", "--local-profile"} {
+		cmd := newRootCmd()
+		var opts translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &opts)
+		if err := cmd.ParseFlags([]string{flag, "My preset", "--max-tokens", "2345"}); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+		if err != nil || cfg.Provider != "local" || cfg.LlamaServer.Profile != "My preset" || cfg.Model != "my-model" || cfg.MaxTokens != 2345 {
+			t.Fatal(flag, cfg, err)
+		}
 	}
 }

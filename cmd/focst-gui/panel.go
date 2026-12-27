@@ -119,7 +119,6 @@ type settingsPanel struct {
 	pages                                        map[string]fyne.CanvasObject
 	nav                                          *switcher
 	groups                                       []*autoFields
-	localDirty                                   bool
 	updateNames                                  func()
 	updateLayout, refreshKeys, refreshAppearance func()
 }
@@ -226,9 +225,6 @@ func (a *focstApp) closeSettings(p *settingsPanel) {
 	}
 	if p.namesDirty {
 		warnings = append(warnings, "Discard unsaved dictionary edits?")
-	}
-	if p.localDirty {
-		warnings = append(warnings, "Discard unsaved local profile edits?")
 	}
 	if a.extracting || a.serverBusy {
 		warnings = append(warnings, "Cancel the operation in progress?")

@@ -207,7 +207,7 @@ func (s selection) config() (pipeline.Config, error) {
 	}
 	p, ok := profiles[s.Profile]
 	if !ok {
-		return pipeline.Config{}, fmt.Errorf("select or create a local profile in Settings")
+		return pipeline.Config{}, fmt.Errorf("select or create a local preset in Settings")
 	}
 	return localConfig(s.Profile, p)
 }

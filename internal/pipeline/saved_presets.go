@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/userconfig"
@@ -51,9 +50,6 @@ type SavedPresets map[string]CloudChoice
 func (p SavedPresets) Names() []string { return slices.Sorted(maps.Keys(p)) }
 
 func (p SavedPresets) CheckName(name, replacing string) error {
-	if name == "" || strings.TrimSpace(name) != name || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return fmt.Errorf("enter a preset name")
-	}
 	if strings.EqualFold(name, "Custom") {
 		return fmt.Errorf("reserved preset name")
 	}
@@ -62,12 +58,7 @@ func (p SavedPresets) CheckName(name, replacing string) error {
 			return fmt.Errorf("reserved preset name")
 		}
 	}
-	for existing := range p {
-		if existing != replacing && strings.EqualFold(existing, name) {
-			return fmt.Errorf("preset name already in use")
-		}
-	}
-	return nil
+	return userconfig.CheckPresetName(p, name, replacing)
 }
 
 func savedPresetsPath() (string, error) {

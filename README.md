@@ -19,7 +19,7 @@ New users: read Disclaimer, then Quick Start (GUI), then Setup, then Using the G
 ## Quick Start (GUI first)
 
 1. Download and install the latest build from GitHub Releases.
-2. Open **Settings → Translation** to choose a provider and model. Cloud jobs ask for a key when needed. Local jobs need a configured server or GGUF profile.
+2. Open **Settings → Translation** to choose a provider and model. Cloud jobs ask for a key when needed. Local jobs need a configured server or GGUF preset.
 3. Drag and drop a subtitle file onto the window (or click the + icon) and check the output file.
 
 Notes:
@@ -76,10 +76,10 @@ cues and up to two lines with natural breaks or speaker changes. FoCST keeps
 the model's line breaks, including any extra lines. Local translation also
 checks the copied source text against the input, including line breaks.
 
-The GUI and CLI remember their own selections. They share named cloud presets, local profiles and
+The GUI and CLI remember their own selections. They share named cloud presets, local presets and
 OS keychain entries for each provider. When an older Google setup matches both
 the retired Custom slot and the unnamed cloud selection, FoCST resets that
-cloud selection to Sol High. Named presets and local profiles are preserved.
+cloud selection to Sol High. Named cloud and local presets are preserved.
 
 Name extraction is a separate web search. **Names → Extract** lets you choose
 OpenRouter or OpenAI independently of translation. New GUI installations start
@@ -136,14 +136,15 @@ Costs and rate limits are your responsibility; check your provider dashboard.
 Settings save automatically. Selections and checkboxes take effect immediately.
 Press Enter or leave a number or model ID field to save a valid edit.
 Close Settings with **Esc** or the window close button to return to the main window.
-Invalid edits keep the last valid values. Local profile edits, dictionary changes
-and API key changes have their own save actions. Changes do not alter a running job.
+Invalid edits keep the last valid values. Dictionary and API key changes have
+their own save actions. Changes do not alter a running job.
 
-- Click the model name to choose a preset or saved local profile. Use the gear to open **Settings → Translation**.
+- Click the model name to choose a cloud or local preset. Use the gear to open **Settings → Translation**.
 - To create a cloud preset, choose **New preset…** in the **Preset** menu, enter a name, choose the provider and enter the **Model ID**. Select **Create** to activate it. New presets start with OpenRouter selected, model-default reasoning, 7 concurrent requests, 32,768 output tokens and the character limit off. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
 - Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. Editing a built-in preset directly leaves the original intact and shows **No preset**. Use **Save as…** to keep these changes in the quick menu. Changes apply to the next job.
-- Choose **Save as…** to copy the current cloud settings into a named preset. Each preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Deleting the active preset selects Sol High.
-- For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or choose **External server** and enter the server URL and model ID. Choose **Save profile** to create or update a profile. Choosing a saved profile activates it immediately. See [Local server](#local-server).
+- Choose **Save as…** to copy the current cloud or local settings into a named preset. Each cloud preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Deleting the active cloud preset selects Sol High.
+- For local translation, choose **Local → Preset → New preset…** and enter a name. Choose **Managed llama.cpp** and select a template and GGUF files, or choose **External server** and enter the URL and model ID. **Create** activates the preset. Set the executable under **Server options** if llama-server is outside your PATH.
+- Deleting a local preset removes only its settings. FoCST selects the first remaining local preset by name. If none remain, it stays in Local mode and asks you to select or create a preset. See [Local server](#local-server).
 - Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. Changing the language pair clears the active dictionary without deleting its file.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
 - The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
@@ -277,23 +278,29 @@ entries. Local translation uses no cloud credentials.
 
 ```bash
 focst input.srt output.srt --mode local --model-path /path/to/model.gguf --model my-model-alias
-focst input.srt output.srt --local-profile "My saved profile"
-focst input.srt output.srt --local-profile gemma-31b \
+focst input.srt output.srt --local-preset "My saved preset"
+focst input.srt output.srt --local-preset gemma-31b \
   --model-path /path/to/model.gguf --mtp-path /path/to/mtp.gguf
 ```
 
-The GUI can save and duplicate profiles in `focst/local-profiles.json` under
-the OS user configuration directory. The CLI reads these with `--local-profile`.
-Treat profiles as trusted local settings. They can run executables and contain
+FoCST stores local presets in `focst/local-profiles.json` under the OS user
+configuration directory. Both `--local-preset` and the older `--local-profile`
+read the same presets. Local and cloud preset names are independent.
+Treat presets as trusted local settings. They can run executables and contain
 plain-text arguments. Keep secrets out of those arguments.
 
-A new managed profile uses a 16,384-token context, 8,192 output tokens and one
+A new managed preset uses a 16,384-token context, 8,192 output tokens and one
 slot. The optional Gemma 4 31B template (`gemma-31b` in the CLI) uses a 10,240
 context, 7,040 output tokens, Q8_0 KV caches, MTP, Flash Attention and reasoning
 off. Supply both compatible GGUF files. This template requires all layers of
 both models on the GPU. If llama.cpp reports partial offload or omits layer
 counts, FoCST stops before translating. Its verbose server log can contain
 subtitle text. Leave enough room in each slot for the prompt and output.
+
+Changing a preset leaves the running server untouched. If the editor shows
+**Running · Restart required**, the next translation or **Start server** applies
+the new launch settings. Renaming a preset alone keeps the model loaded.
+If you rename a preset, update any CLI commands that use its old name.
 
 The GUI normally stops the managed server after a job. Use **Keep loaded until
 FoCST closes** for reuse, or **Start server** to keep it running until stopped,
@@ -356,7 +363,7 @@ random jitter and caps the total delay at 60 seconds. Use
 ### Safety Guards and Limits
 
 - Both interfaces require 1–20 concurrent requests and a positive explicit output limit.
-- For managed local servers, concurrency must fit the slot count. The output limit must leave room for the prompt in each slot. Glossary extraction uses the selected local profile’s output limit unless overridden.
+- For managed local servers, concurrency must fit the slot count. The output limit must leave room for the prompt in each slot. Glossary extraction uses the selected local preset’s output limit unless overridden.
 - Chunk size and context size are capped at 200 and 20.
 - Name extraction max tokens are capped at 128000.
 - Output overwrite is opt-in (`--yes` or `-y`), otherwise the CLI prompts.

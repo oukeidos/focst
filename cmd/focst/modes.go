@@ -41,6 +41,9 @@ func addProviderFlags(cmd *cobra.Command, o *modeOptions) {
 	// Normalize the legacy spelling to one flag, so precedence and repair
 	// override detection behave identically for both names.
 	f.SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == "local-profile" {
+			return "local-preset"
+		}
 		if name == "openrouter-reasoning-effort" {
 			name = "reasoning-effort"
 		}
@@ -206,7 +209,7 @@ func flagModes(name string) string {
 	switch name {
 	case "thinking-level":
 		return "gemini"
-	case "local-profile", "mtp-path", "llama-base-url", "llama-server-mode", "llama-server-bin", "model-path", "llama-host", "llama-port", "ctx-size", "parallel", "threads", "cache-ram", "llama-arg", "keep-llama-server", "llama-load-timeout", "llama-log-file":
+	case "local-preset", "mtp-path", "llama-base-url", "llama-server-mode", "llama-server-bin", "model-path", "llama-host", "llama-port", "ctx-size", "parallel", "threads", "cache-ram", "llama-arg", "keep-llama-server", "llama-load-timeout", "llama-log-file":
 		return "local"
 	case "reasoning-effort":
 		return "openrouter/openai"

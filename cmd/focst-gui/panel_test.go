@@ -267,7 +267,7 @@ func TestNamesValidateRows(t *testing.T) {
 	}
 }
 
-func TestSessionDictionaryAndLocalDraft(t *testing.T) {
+func TestSessionDictionaryAndLocalPreset(t *testing.T) {
 	app := guiFixture(t)
 	a := newFocstApp(app.NewWindow("FoCST"))
 	a.showSettingsWindow()
@@ -287,26 +287,26 @@ func TestSessionDictionaryAndLocalDraft(t *testing.T) {
 	}
 	p.selectPage("Translation")
 	press(t, p.content, "Local")
-	local := widgets[*settingSelect](p.content)
-	local[1].SetSelected("External server")
-	fields = widgets[*settingEntry](p.content)
-	fields[0].SetText("Test profile")
-	fields[1].SetText("test-model")
+	picker := widgets[*settingSelect](p.content)[0]
+	picker.SetSelected("New preset…")
+	pop := p.window.Canvas().Overlays().Top().(*widget.PopUp)
+	name := p.window.Canvas().Focused().(*widget.Entry)
+	name.SetText("Test preset")
+	widgets[*settingSelect](pop.Content)[0].SetSelected("External server")
+	fields = widgets[*settingEntry](pop.Content)
 	fields[2].SetText("http://localhost:9931/v1")
+	fields[3].SetText("test-model")
+	press(t, pop.Content, "Create")
 	press(t, p.content, "Cloud")
 	press(t, p.content, "Local")
-	if !p.localDirty || a.config.Selection.Profile != "" {
-		t.Fatal("profile edits must stay in draft")
+	if a.config.Selection.Profile != "Test preset" || a.panel != p {
+		t.Fatal("did not activate local preset")
 	}
-	press(t, p.content, "Save profile")
-	if p.localDirty || a.panel != p {
-		t.Fatal("saving should clear edits and leave the editor open")
-	}
-	fields[1].SetText("edited-but-not-saved")
+	widgets[*settingEntry](p.content)[0].SetText("changed-model")
 	p.selectPage("Advanced")
 	press(t, p.content, "Reset defaults")
 	cfg, err := a.config.Selection.config()
-	if err != nil || cfg.Provider != "local" || cfg.Model != "test-model" || cfg.BaseURL != "http://localhost:9931/v1" || a.config.NamesMapping["ソラ"] != "소라" {
+	if err != nil || cfg.Provider != "local" || cfg.Model != "changed-model" || cfg.BaseURL != "http://localhost:9931/v1" || a.config.NamesMapping["ソラ"] != "소라" {
 		t.Fatal(err, cfg.Provider, cfg.Model, cfg.BaseURL)
 	}
 }
