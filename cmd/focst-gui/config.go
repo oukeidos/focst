@@ -128,21 +128,13 @@ func (a *focstApp) saveConfig() {
 	prefs.SetInt("ExtractionMaxTokens", a.config.ExtractionMaxTokens)
 }
 
-type cloudChoice struct {
-	Provider, Model, Level string
-	Concurrency, MaxTokens int
-	PromptCPL              bool
-	PresetLevel            bool
-}
+type cloudChoice = pipeline.CloudChoice
 
 type selection struct {
 	Local         bool
 	Profile       string
+	CloudName     string
 	Cloud, Custom cloudChoice
-}
-
-func presetChoice(p pipeline.CloudPreset) cloudChoice {
-	return cloudChoice{Provider: p.Provider, Model: p.Model, Level: p.Effort, PresetLevel: true, Concurrency: 7, MaxTokens: pipeline.DefaultCloudMaxTokens}
 }
 
 func loadSelection(p fyne.Preferences) selection {
@@ -153,7 +145,7 @@ func loadSelection(p fyne.Preferences) selection {
 			for _, choice := range []*cloudChoice{&s.Cloud, &s.Custom} {
 				for _, pr := range pipeline.CloudPresets() {
 					if resolved, err := pipeline.ResolvePreset(pr.ID, choice.Provider); err == nil {
-						legacy := presetChoice(resolved)
+						legacy := resolved.Choice()
 						legacy.PresetLevel = false
 						if legacy == *choice {
 							choice.PresetLevel = true
@@ -162,9 +154,18 @@ func loadSelection(p fyne.Preferences) selection {
 				}
 			}
 		}
+		if s.CloudName != "" {
+			saved, err := pipeline.LoadSavedPresets()
+			if choice, ok := saved[s.CloudName]; err == nil && ok {
+				s.Cloud = choice
+			} else {
+				// Keep the last working settings if the shared file disappeared.
+				s.CloudName = ""
+			}
+		}
 		return s
 	}
-	s = selection{Cloud: presetChoice(pipeline.CloudPresets()[0])}
+	s = selection{Cloud: pipeline.CloudPresets()[0].Choice()}
 	// Preserve a previously configured direct Google route and its exact model.
 	if old := p.String("Model"); old != "" {
 		n, _ := pipeline.ClampConcurrency(p.IntWithFallback("Concurrency", 7))
@@ -178,33 +179,9 @@ func loadSelection(p fyne.Preferences) selection {
 	return s
 }
 
-func (c cloudChoice) config() (pipeline.Config, error) {
-	cfg := pipeline.Config{Provider: c.Provider, Model: strings.TrimSpace(c.Model), Concurrency: c.Concurrency, MaxTokens: c.MaxTokens, PromptCPL: c.PromptCPL}
-	switch c.Provider {
-	case pipeline.ProviderGemini:
-		cfg.GeminiThinkingLevel = c.Level
-	case pipeline.ProviderOpenAI, pipeline.ProviderOpenRouter:
-		cfg.ReasoningEffort = c.Level
-	default:
-		return cfg, fmt.Errorf("select a cloud provider")
-	}
-	if cfg.Model == "" || cfg.Concurrency < 1 || cfg.Concurrency > 20 || cfg.MaxTokens < 1 {
-		return cfg, fmt.Errorf("enter a model ID, 1–20 concurrent requests and a positive output limit")
-	}
-	check := cfg
-	check.APIKey = "validation-only"
-	check.ChunkSize = 100
-	check, _ = check.Normalize()
-	if err := check.Validate(); err != nil {
-		return cfg, err
-	}
-	cfg.Model = check.Model
-	return cfg, nil
-}
-
 func (s selection) config() (pipeline.Config, error) {
 	if !s.Local {
-		return s.Cloud.config()
+		return s.Cloud.Config()
 	}
 	profiles, err := llamaserver.LoadProfiles()
 	if err != nil {

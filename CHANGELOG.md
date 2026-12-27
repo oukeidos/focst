@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Added named cloud presets with automatic saving, duplication, renaming, deletion and quick switching in the GUI. The CLI can load them with `--preset`.
+
 - Protected newer subtitles during recovery, added explicit reuse of edited partial files, and kept partial progress, residue checks and reports across resumes.
 - Aligned reasoning overrides, numeric limits and local context checks. Incomplete local responses now retain usage and trigger retries. Glossary extraction respects the selected profile’s output limit.
 - Kept unrelated settings drafts from blocking translation and preserved advanced local profile fields on save.

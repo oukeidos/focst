@@ -58,6 +58,20 @@ type translateOptions struct {
 	debug                       bool
 }
 
+func applyTranslationLimits(cmd *cobra.Command, opts *translateOptions, cfg *pipeline.Config) {
+	if flagChanged(cmd, "prompt-cpl") {
+		cfg.PromptCPL = opts.promptCPL
+	}
+	if flagChanged(cmd, "max-tokens") || cfg.MaxTokens == 0 {
+		cfg.MaxTokens = opts.maxTokens
+	}
+	if cfg.Provider == pipeline.ProviderLocal && !flagChanged(cmd, "concurrency") {
+		cfg.Concurrency = max(1, cfg.Concurrency)
+	} else if flagChanged(cmd, "concurrency") || cfg.Concurrency == 0 {
+		cfg.Concurrency = opts.concurrency
+	}
+}
+
 func newTranslateCmd() *cobra.Command {
 	opts := translateOptions{}
 	cmd := &cobra.Command{
@@ -133,9 +147,7 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	if err != nil {
 		return err
 	}
-	if cfg.Provider == pipeline.ProviderLocal && !flagChanged(cmd, "concurrency") {
-		opts.concurrency = max(1, cfg.Concurrency)
-	}
+	applyTranslationLimits(cmd, opts, &cfg)
 	logLevel := logger.LevelInfo
 	if opts.debug {
 		logLevel = logger.LevelDebug
@@ -161,13 +173,9 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 			return err
 		}
 	}
-	cfg.PromptCPL = opts.promptCPL
 	cfg.InputPath = args[0]
 	cfg.OutputPath = args[1]
 	cfg.LogPath = opts.logFilePath
-	if flagChanged(cmd, "max-tokens") || cfg.MaxTokens == 0 {
-		cfg.MaxTokens = opts.maxTokens
-	}
 	cfg.TranslationTimeout = opts.translationTimeout
 	cfg.TranslationRetryAttempts = opts.translationRetryAttempts
 	cfg.TranslationRetryBaseBackoff = opts.translationRetryBaseBackoff
@@ -175,7 +183,6 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.TranslationRetryJitter = opts.translationRetryJitter
 	cfg.ChunkSize = opts.chunkSize
 	cfg.ContextSize = opts.contextSize
-	cfg.Concurrency = opts.concurrency
 	cfg.SentenceAwareChunks = !opts.noSentenceAwareChunks && opts.chunkBoundaryPlanner != pipeline.ChunkBoundaryPlannerOff
 	cfg.MinChunkSize = opts.minChunkSize
 	cfg.MaxChunkSize = opts.maxChunkSize

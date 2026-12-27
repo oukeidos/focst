@@ -54,7 +54,7 @@ func addProviderFlags(cmd *cobra.Command, o *modeOptions) {
 	isTranslation := cmd.Name() == "translate" || cmd.Name() == "focst"
 	if isTranslation {
 		modelDefault = openrouter.DefaultModel
-		f.StringVar(&o.preset, "preset", "", "Cloud preset: sol, luna or helium")
+		f.StringVar(&o.preset, "preset", "", "Cloud preset: sol, luna, helium or a saved preset name")
 	}
 	if isTranslation || cmd.Name() == "repair" {
 		f.StringVar(&o.geminiThinkingLevel, "thinking-level", "", "Thinking level (model-dependent): "+strings.Join(metadata.GeminiThinkingLevels(""), ", ")+" (empty uses the model default)")
@@ -267,12 +267,34 @@ func checkFlags(cmd *cobra.Command, mode string) error {
 	return err
 }
 
+func translationPreset(name, mode string) (pipeline.CloudChoice, error) {
+	for _, pr := range pipeline.CloudPresets() {
+		if pr.ID == name {
+			p, err := pipeline.ResolvePreset(name, mode)
+			return p.Choice(), err
+		}
+	}
+	saved, err := pipeline.LoadSavedPresets()
+	if err != nil {
+		return pipeline.CloudChoice{}, err
+	}
+	p, ok := saved[name]
+	if !ok {
+		return p, fmt.Errorf("unknown preset %q (choose sol, luna, helium or a saved preset name)", name)
+	}
+	if mode != "" && mode != p.Provider {
+		return p, fmt.Errorf("saved preset %q requires %s mode", name, p.Provider)
+	}
+	return p, nil
+}
+
 func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline.Config, error) {
 	var cfg pipeline.Config
 	saved, _, err := userconfig.LoadDefault()
 	if err != nil {
 		return cfg, err
 	}
+	var preset pipeline.CloudChoice
 	if o.preset != "" {
 		explicit := ""
 		if flagChanged(cmd, "mode") {
@@ -281,24 +303,24 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 				return cfg, fmt.Errorf("empty mode")
 			}
 		}
-		p, err := pipeline.ResolvePreset(o.preset, explicit)
+		preset, err = translationPreset(o.preset, explicit)
 		if err != nil {
 			return cfg, err
 		}
-		if flagChanged(cmd, "model") && o.modelName != p.Model && o.modelName != "openai/"+p.Model && o.modelName != "google/"+p.Model {
-			p.Effort = ""
+		if flagChanged(cmd, "model") && o.modelName != preset.Model && o.modelName != "openai/"+preset.Model && o.modelName != "google/"+preset.Model {
+			preset.Level = ""
 		}
-		saved.Mode = p.Provider
-		switch p.Provider {
+		saved.Mode = preset.Provider
+		switch preset.Provider {
 		case pipeline.ProviderOpenRouter:
-			saved.OpenRouter.Model = p.Model
-			saved.OpenRouter.ReasoningEffort = p.Effort
+			saved.OpenRouter.Model = preset.Model
+			saved.OpenRouter.ReasoningEffort = preset.Level
 		case pipeline.ProviderOpenAI:
-			saved.OpenAI.Model = p.Model
-			saved.OpenAI.ReasoningEffort = p.Effort
+			saved.OpenAI.Model = preset.Model
+			saved.OpenAI.ReasoningEffort = preset.Level
 		case pipeline.ProviderGemini:
-			saved.Gemini.Model = p.Model
-			saved.Gemini.ThinkingLevel = p.Effort
+			saved.Gemini.Model = preset.Model
+			saved.Gemini.ThinkingLevel = preset.Level
 		}
 	}
 	if o.llama.profile != "" && o.preset == "" {
@@ -374,7 +396,11 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 		cfg.BaseURL = cfg.LlamaServer.BaseURL
 	}
 	if recorded == "" && (cmd.Name() == "translate" || cmd.Name() == "focst") {
-		applyTranslationDefaults(cmd, &cfg)
+		if o.preset != "" {
+			cfg.Concurrency, cfg.MaxTokens, cfg.PromptCPL = preset.Concurrency, preset.MaxTokens, preset.PromptCPL
+		} else {
+			applyTranslationDefaults(cmd, &cfg)
+		}
 	}
 	return cfg, err
 }

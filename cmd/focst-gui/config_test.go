@@ -1,10 +1,12 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -25,7 +27,7 @@ func guiFixture(t *testing.T) fyne.App {
 func TestSelectionMigration(t *testing.T) {
 	p := guiFixture(t).Preferences()
 	s := loadSelection(p)
-	if s.Local || s.Cloud != presetChoice(pipeline.CloudPresets()[0]) {
+	if s.Local || s.Cloud != pipeline.CloudPresets()[0].Choice() {
 		t.Fatal(s)
 	}
 	p.SetString("Model", "gemini-experimental")
@@ -157,5 +159,82 @@ func TestRouteDraftsAndProfilePreservation(t *testing.T) {
 	got := profiles["demo"].Launch
 	if err != nil || got.ModelAlias != "demo-change" || got.Threads != 6 || got.CacheRAM != l.CacheRAM || got.Host != l.Host || got.LogFile != l.LogFile {
 		t.Fatal(got, err)
+	}
+}
+
+func TestNamedCloudPresets(t *testing.T) {
+	app := guiFixture(t)
+	w := app.NewWindow("Settings")
+	w.Resize(fyne.NewSize(640, 600))
+	p := &settingsPanel{window: w}
+	scratch := cloudChoice{Provider: "gemini", Model: "gemini-helium", Level: "low", Concurrency: 3, MaxTokens: 4000}
+	s := selection{Profile: "My local profile", Cloud: pipeline.CloudPresets()[0].Choice(), Custom: scratch}
+	a := &focstApp{config: AppConfig{Selection: s, TargetLang: "ko"}}
+	view := a.cloudEditor(p)
+	w.SetContent(view)
+	w.Show()
+	fields := widgets[*settingSelect](view)
+	preset, reasoning, limit := fields[0], fields[2], fields[3]
+	edit := widgets[*settingEntry](view)
+	save := func(action, name string) {
+		t.Helper()
+		press(t, view, action)
+		entry, ok := w.Canvas().Focused().(*widget.Entry)
+		if !ok {
+			t.Fatal("missing name field")
+		}
+		entry.SetText(name)
+		entry.OnSubmitted(name)
+		if preset.Selected != name || a.config.Selection.CloudName != name {
+			t.Fatal(preset.Selected, a.config.Selection)
+		}
+	}
+	save("Save as…", "Sol fast")
+	reasoning.SetSelected("low")
+	limit.SetSelectedIndex(1)
+	edit[1].SetText("4")
+	edit[2].SetText("8192")
+	save("Save as…", "Second")
+	reasoning.SetSelected("xhigh")
+	edit[1].SetText("8")
+	save("Rename", "Sol 정밀")
+	want := s.Cloud
+	want.Level, want.PresetLevel, want.PromptCPL, want.Concurrency, want.MaxTokens = "low", false, true, 4, 8192
+	want2 := want
+	want2.Level, want2.Concurrency = "xhigh", 8
+	read := loadSelection(app.Preferences())
+	if read.Cloud != want2 || read.CloudName != "Sol 정밀" || read.Custom != scratch || read.Profile != s.Profile {
+		t.Fatal(read)
+	}
+	edit[1].SetText("0")
+	if p.flush() {
+		t.Fatal("invalid edit accepted")
+	}
+	preset.SetSelected("Sol fast")
+	if a.config.Selection.Cloud != want || !p.flush() {
+		t.Fatal(a.config.Selection)
+	}
+	preset.SetSelected("GPT-6 Luna")
+	if a.config.Selection.CloudName != "" {
+		t.Fatal(a.config.Selection)
+	}
+	items, err := a.quickItems()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if strings.HasPrefix(item.Label, "Sol 정밀 · ") {
+			item.Action()
+		}
+	}
+	if a.config.Selection != read || !strings.Contains(a.routeLabel(), "Sol 정밀") {
+		t.Fatal(a.config.Selection, a.routeLabel())
+	}
+	view = a.cloudEditor(p)
+	press(t, view, "Delete")
+	press(t, w.Canvas().Overlays().Top().(*widget.PopUp).Content, "Delete")
+	stored, err := pipeline.LoadSavedPresets()
+	if err != nil || len(stored) != 1 || stored["Sol fast"] != want || a.config.Selection.Cloud != scratch || a.config.Selection.CloudName != "" {
+		t.Fatal(stored, err, a.config.Selection)
 	}
 }

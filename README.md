@@ -76,7 +76,7 @@ cues and up to two lines with natural breaks or speaker changes. FoCST keeps
 the model's line breaks, including any extra lines. Local translation also
 checks the copied source text against the input, including line breaks.
 
-The GUI and CLI remember their own selections. They share local profiles and
+The GUI and CLI remember their own selections. They share named cloud presets, local profiles and
 OS keychain entries for each provider. Existing GUI users keep their saved
 Google model and compatible thinking level.
 
@@ -141,6 +141,7 @@ and API key changes have their own save actions. Changes do not alter a running 
 - Click the model name to choose a preset or saved local profile. Use the gear to open **Settings → Translation**.
 - For a cloud model, choose **Custom**, select the provider and type its **Model ID**. You can also edit the model field directly. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
 - Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. The most recent custom selection stays in the quick menu. Changes apply to the next job.
+- Choose **Save as…** to copy the current cloud settings into a named preset. Each preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Built-in presets and the previous **Custom** slot remain available.
 - For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or choose **External server** and enter the server URL and model ID. Choose **Save profile** to create or update a profile. Choosing a saved profile activates it immediately. See [Local server](#local-server).
 - Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. Changing the language pair clears the active dictionary without deleting its file.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
@@ -227,6 +228,11 @@ OS user configuration directory. Run `focst config set --help` for available key
 | `--preset sol` | GPT-6.2 Sol | OpenRouter | high | 7 | 32,768 |
 | `--preset luna` | GPT-6 Luna | OpenRouter | high | 7 | 32,768 |
 | `--preset helium` | Gemini Helium | Google | high | 7 | 32,768 |
+
+Use `--preset "My preset"` to load a cloud preset saved in the GUI. Use its exact
+name and omit `--mode` or specify the same provider. FoCST stores these settings
+in `focst/cloud-presets.json` under the OS user configuration directory. API
+keys stay separate. CLI overrides apply only to the current run.
 
 Explicit options override preset values. Presets override saved mode and model
 preferences for the invocation. Use `--model` to supply any supported ID

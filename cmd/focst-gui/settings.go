@@ -63,8 +63,32 @@ const modelDefault = "Model default"
 func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	selection := &a.config.Selection
 	presets := pipeline.CloudPresets()
-	labels := []string{"GPT-6.2 Sol", "GPT-6 Luna", "Gemini Helium", "Custom"}
-	preset := options(labels, "Custom")
+	saved, loadErr := pipeline.LoadSavedPresets()
+	labels := make([]string, 0, len(presets)+1)
+	for _, pr := range presets {
+		labels = append(labels, pr.DisplayName)
+	}
+	labels = append(labels, "Custom")
+	preset := options(append(labels, saved.Names()...), "Custom")
+	rename := widget.NewButton("Rename", nil)
+	remove := widget.NewButton("Delete", nil)
+	status := caption("Edits save automatically. Choose Save as… first to keep the original.")
+	showActions := func(name string) {
+		if name == "" {
+			rename.Disable()
+			remove.Disable()
+			status.Hide()
+		} else {
+			rename.Enable()
+			remove.Enable()
+			status.Show()
+		}
+		if loadErr != nil {
+			status.SetText(loadErr.Error())
+			status.Importance = widget.DangerImportance
+			status.Show()
+		}
+	}
 	route := options(nil, "")
 	model := field("")
 	level := options(nil, "")
@@ -93,15 +117,9 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		level.SetOptions(append([]string{modelDefault}, values...))
 	}
 	inheritedLevel := false
-	populate := func(choice cloudChoice) {
+	populate := func(label string, choice cloudChoice) {
 		editing = true
 		defer func() { editing = false }()
-		label := labels[3]
-		for i, pr := range presets {
-			if q, err := pipeline.ResolvePreset(pr.ID, choice.Provider); err == nil && presetChoice(q) == choice {
-				label = labels[i]
-			}
-		}
 		inheritedLevel = choice.PresetLevel
 		preset.SetSelected(label)
 		route.SetOptions([]string{"OpenRouter", "OpenAI", "Google"})
@@ -120,7 +138,20 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 			cpl.SetSelectedIndex(0)
 		}
 	}
-	populate(selection.Cloud)
+	initial := "Custom"
+	if choice, ok := saved[selection.CloudName]; ok {
+		initial = selection.CloudName
+		selection.Cloud = choice
+	} else {
+		selection.CloudName = ""
+		for _, pr := range presets {
+			if pr.Choice() == selection.Cloud {
+				initial = pr.DisplayName
+			}
+		}
+	}
+	populate(initial, selection.Cloud)
+	showActions(selection.CloudName)
 	service := func() string {
 		for _, id := range providers {
 			if providerName(id) == route.Selected {
@@ -130,7 +161,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		return ""
 	}
 	custom := func() {
-		if !editing {
+		if !editing && selection.CloudName == "" {
 			editing = true
 			preset.SetSelected("Custom")
 			editing = false
@@ -147,15 +178,21 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 			effort = ""
 		}
 		choice := cloudChoice{Provider: service(), Model: strings.TrimSpace(model.Text), Level: effort, Concurrency: integer(concurrency), MaxTokens: integer(limit), PromptCPL: cpl.SelectedIndex() == 1, PresetLevel: inheritedLevel && effort != ""}
-		cfg, err := choice.config()
+		cfg, err := choice.Config()
 		if err != nil {
 			return err
 		}
 		choice.Model = cfg.Model
-		selection.Cloud = choice
-		if preset.Selected == "Custom" || choice.Provider == pipeline.ProviderOpenAI {
+		if name := selection.CloudName; name != "" {
+			if saved[name] != choice {
+				if err := saved.Change(name, name, choice); err != nil {
+					return err
+				}
+			}
+		} else if preset.Selected == "Custom" {
 			selection.Custom = choice
 		}
+		selection.Cloud = choice
 		a.saveConfig()
 		return nil
 	}, model, limit, concurrency)
@@ -165,22 +202,27 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		if editing {
 			return
 		}
-		i := slices.Index(labels, s)
-		if i >= 0 && i < len(presets) {
-			populate(presetChoice(presets[i]))
-			group.changed()
-			return
+		choice, named := saved[s]
+		selection.CloudName = ""
+		if named {
+			selection.CloudName = s
+		} else if i := slices.Index(labels, s); i >= 0 && i < len(presets) {
+			choice = presets[i].Choice()
+		} else {
+			choice = selection.Custom
+			if choice.Model == "" {
+				choice = selection.Cloud
+			}
 		}
-		if selection.Custom.Model != "" {
-			populate(selection.Custom)
-			custom()
-			group.changed()
-		}
+		showActions(selection.CloudName)
+		populate(s, choice)
+		group.changed()
 	}
 	route.OnChanged = func(_ string) {
 		if editing {
 			return
 		}
+		custom()
 		oldLevel := level.Selected
 		editing = true
 		defer func() { editing = false; group.changed() }()
@@ -196,7 +238,6 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		}
 		if !known {
 			model.SetText("")
-			preset.SetSelected("Custom")
 		}
 		setLevels(service(), model.Text)
 		if (!inheritedLevel || known) && slices.Contains(level.Options, oldLevel) {
@@ -233,11 +274,77 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		}
 		cpl.OnChanged(value)
 	}
-	form := stack(9, columns(labeled("Preset", preset), labeled("Provider", route)), labeled("Model ID", model), labeled("Reasoning", level),
+	change := func(from, to string) {
+		if err := saved.Change(from, to, selection.Cloud); err != nil {
+			dialog.ShowError(err, p.window)
+			return
+		}
+		editing = true
+		preset.SetOptions(append(labels, saved.Names()...))
+		editing = false
+		if to == "" {
+			to = "Custom"
+			if selection.Custom.Model == "" {
+				to = labels[0]
+			}
+		}
+		preset.SetSelected(to)
+	}
+	saveAs := widget.NewButton("Save as…", func() {
+		if group.flush() {
+			presetNameDialog(p.window, saved, "", change)
+		}
+	})
+	rename.OnTapped = func() {
+		if group.flush() {
+			presetNameDialog(p.window, saved, selection.CloudName, change)
+		}
+	}
+	remove.OnTapped = func() {
+		name := selection.CloudName
+		d := dialog.NewConfirm("Delete cloud preset?", fmt.Sprintf("Delete %q from this computer?", name), func(ok bool) {
+			if ok {
+				change(name, "")
+			}
+		}, p.window)
+		d.SetConfirmText("Delete")
+		d.SetConfirmImportance(widget.DangerImportance)
+		d.Show()
+	}
+	if loadErr != nil {
+		saveAs.Disable()
+	}
+	bar := container.NewBorder(nil, nil, nil, container.NewHBox(saveAs, rename, remove), preset)
+	form := stack(9, labeled("Preset", bar), status, columns(labeled("Provider", route), labeled("Model ID", model)), labeled("Reasoning", level),
 		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", limit)),
 		inset(6, 4, 0, 0, widget.NewSeparator()), bold("Subtitle layout"),
 		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help, group.message)
 	return form
+}
+
+func presetNameDialog(w fyne.Window, saved pipeline.SavedPresets, from string, change func(string, string)) {
+	title, action := "Save cloud preset", "Save"
+	if from != "" {
+		title, action = "Rename cloud preset", "Rename"
+	}
+	entry := widget.NewEntry()
+	entry.SetText(from)
+	entry.SetPlaceHolder("Preset name")
+	entry.Validator = func(value string) error {
+		return saved.CheckName(strings.TrimSpace(value), from)
+	}
+	d := dialog.NewForm(title, action, "Cancel", []*widget.FormItem{widget.NewFormItem("Name", entry)}, func(ok bool) {
+		if ok {
+			name := strings.TrimSpace(entry.Text)
+			if name != "" && name != from {
+				change(from, name)
+			}
+		}
+	}, w)
+	entry.OnSubmitted = func(string) { d.Submit() }
+	d.Resize(fyne.NewSize(360, d.MinSize().Height))
+	d.Show()
+	w.Canvas().Focus(entry)
 }
 
 func fileField(w fyne.Window, e *settingEntry) fyne.CanvasObject {

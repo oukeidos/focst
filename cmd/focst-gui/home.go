@@ -108,6 +108,9 @@ func (a *focstApp) routeLabel() string {
 		}
 		return shorten(s.Profile, 22) + " · Local"
 	}
+	if s.CloudName != "" {
+		return shorten(s.CloudName, 22) + " · " + providerName(s.Cloud.Provider)
+	}
 	label := shorten(s.Cloud.Model, 18)
 	for _, p := range pipeline.CloudPresets() {
 		if match, err := pipeline.ResolvePreset(p.ID, s.Cloud.Provider); err == nil && match.Model == s.Cloud.Model {
@@ -158,6 +161,17 @@ func (a *focstApp) quickMenu() {
 		a.currentSettingsWin.RequestFocus()
 		return
 	}
+	items, err := a.quickItems()
+	if err != nil {
+		dialog.ShowError(err, a.window)
+		return
+	}
+	items = append(items, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("Manage presets…", a.showSettingsWindow))
+	menu := widget.NewPopUpMenu(fyne.NewMenu("", items...), a.window.Canvas())
+	menu.ShowAtPosition(fyne.NewPos(max(0, (a.window.Canvas().Size().Width-menu.MinSize().Width)/2), 46))
+}
+
+func (a *focstApp) quickItems() ([]*fyne.MenuItem, error) {
 	var items []*fyne.MenuItem
 	choose := func(what string, s selection) {
 		item := fyne.NewMenuItem(what, func() { a.config.Selection = s; a.saveConfig() })
@@ -168,19 +182,31 @@ func (a *focstApp) quickMenu() {
 	for _, p := range pipeline.CloudPresets() {
 		s := current
 		s.Local = false
-		s.Cloud = presetChoice(p)
+		s.CloudName = ""
+		s.Cloud = p.Choice()
 		choose(p.Label+" · High     "+providerName(p.Provider), s)
 	}
-	if current.Custom.Model != "" && !slices.ContainsFunc(pipeline.CloudPresets(), func(p pipeline.CloudPreset) bool { return current.Custom == presetChoice(p) }) {
+	saved, err := pipeline.LoadSavedPresets()
+	if err != nil {
+		warning := fyne.NewMenuItem("Cloud presets unavailable · Check Settings", a.showSettingsWindow)
+		items = append(items, warning)
+	}
+	for _, name := range saved.Names() {
 		s := current
 		s.Local = false
+		s.CloudName, s.Cloud = name, saved[name]
+		choose(shorten(name, 25)+" · "+providerName(s.Cloud.Provider), s)
+	}
+	if current.Custom.Model != "" && !slices.ContainsFunc(pipeline.CloudPresets(), func(p pipeline.CloudPreset) bool { return current.Custom == p.Choice() }) {
+		s := current
+		s.Local = false
+		s.CloudName = ""
 		s.Cloud = s.Custom
 		choose(shorten(s.Cloud.Model, 19)+" · "+providerName(s.Cloud.Provider), s)
 	}
 	profiles, err := llamaserver.LoadProfiles()
 	if err != nil {
-		dialog.ShowError(err, a.window)
-		return
+		return nil, err
 	}
 	var names []string
 	for name := range profiles {
@@ -193,9 +219,7 @@ func (a *focstApp) quickMenu() {
 		s.Profile = name
 		choose(shorten(name, 25)+" · Local", s)
 	}
-	items = append(items, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("Manage presets…", a.showSettingsWindow))
-	menu := widget.NewPopUpMenu(fyne.NewMenu("", items...), a.window.Canvas())
-	menu.ShowAtPosition(fyne.NewPos(max(0, (a.window.Canvas().Size().Width-menu.MinSize().Width)/2), 46))
+	return items, nil
 }
 
 func (a *focstApp) homeAction() {

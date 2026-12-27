@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/httpclient"
+	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/translation"
 	"github.com/oukeidos/focst/internal/userconfig"
@@ -576,5 +577,43 @@ func TestNamesDefaultsAndSearchEvidence(t *testing.T) {
 	_, err := executeCommand(t, "names", filepath.Join(dir, "names.json"), "--service", "openai", "--title", "Example", "--env-only")
 	if err == nil || !strings.Contains(err.Error(), "search evidence") {
 		t.Fatal(err)
+	}
+}
+
+func TestSavedCloudPresetCLI(t *testing.T) {
+	isolateCLI(t)
+	presets := pipeline.SavedPresets{}
+	resolve := func(args ...string) (pipeline.Config, error) {
+		t.Helper()
+		cmd := newRootCmd()
+		var opts translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &opts)
+		if err := cmd.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+		applyTranslationLimits(cmd, &opts, &cfg)
+		return cfg, err
+	}
+	for name, choice := range map[string]pipeline.CloudChoice{
+		"Sol default": {Provider: "openrouter", Model: "openai/gpt-6.2-sol", Concurrency: 4, MaxTokens: 5000, PromptCPL: true},
+		"Direct":      {Provider: "openai", Model: "gpt-6-luna", Level: "low", Concurrency: 2, MaxTokens: 7000},
+		"Google":      {Provider: "gemini", Model: "gemini-helium", Level: "medium", Concurrency: 8, MaxTokens: 8000},
+	} {
+		if err := presets.Change("", name, choice); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := resolve("--preset", name)
+		if err != nil || cfg.Provider != choice.Provider || cfg.Model != choice.Model || cfg.ReasoningEffort+cfg.GeminiThinkingLevel != choice.Level || cfg.Concurrency != choice.Concurrency || cfg.MaxTokens != choice.MaxTokens || cfg.PromptCPL != choice.PromptCPL {
+			t.Fatal(cfg, err)
+		}
+	}
+	cfg, err := resolve("--preset", "Sol default", "--reasoning-effort", "low", "--concurrency", "9", "--max-tokens", "9000", "--prompt-cpl=false")
+	if err != nil || cfg.ReasoningEffort != "low" || cfg.Concurrency != 9 || cfg.MaxTokens != 9000 || cfg.PromptCPL {
+		t.Fatal(cfg, err)
+	}
+	if _, err := resolve("--preset", "Sol default", "--mode", "gemini"); err == nil {
+		t.Fatal("allowed another provider")
 	}
 }

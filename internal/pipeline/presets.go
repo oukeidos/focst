@@ -9,14 +9,18 @@ import (
 
 // CloudPreset is a shortcut. Custom IDs never have to appear in this list.
 type CloudPreset struct {
-	ID, Label, Provider, Model, Effort string
+	ID, Label, DisplayName, Provider, Model, Effort string
+}
+
+func (p CloudPreset) Choice() CloudChoice {
+	return CloudChoice{Provider: p.Provider, Model: p.Model, Level: p.Effort, PresetLevel: true, Concurrency: 7, MaxTokens: DefaultCloudMaxTokens}
 }
 
 func CloudPresets() []CloudPreset {
 	return []CloudPreset{
-		{"sol", "Sol", ProviderOpenRouter, "openai/" + metadata.DefaultOpenAITranslationModel, "high"},
-		{"luna", "Luna", ProviderOpenRouter, "openai/gpt-6-luna", "high"},
-		{"helium", "Helium", ProviderGemini, "gemini-helium", "high"},
+		{"sol", "Sol", "GPT-6.2 Sol", ProviderOpenRouter, "openai/" + metadata.DefaultOpenAITranslationModel, "high"},
+		{"luna", "Luna", "GPT-6 Luna", ProviderOpenRouter, "openai/gpt-6-luna", "high"},
+		{"helium", "Helium", "Gemini Helium", ProviderGemini, "gemini-helium", "high"},
 	}
 }
 
