@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"image/color"
 	"os"
 	"testing"
@@ -20,6 +21,23 @@ func TestAppearanceVariants(t *testing.T) {
 			fg := color.NRGBAModel.Convert(th.Color(theme.ColorNameForeground, v)).(color.NRGBA)
 			if (bg.R < 128) != dark || (fg.R > 128) != dark {
 				t.Errorf("mode %s variant %v has background %v, foreground %v", mode, v, bg, fg)
+			}
+		}
+	}
+}
+
+func TestOrbitTransparentBackground(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		for _, state := range []AppState{StateIdle, StateProcessing, StateSuccess, StateFailure, StatePartialSuccess, StateCanceled} {
+			frame := orbitFrame{state: state, dark: dark, progress: .5}
+			img := frame.image(204, 204)
+			for _, p := range []image.Point{{0, 0}, {203, 203}, {70, 102}, {82, 82}} {
+				if _, _, _, a := img.At(p.X, p.Y).RGBA(); a != 0 {
+					t.Fatalf("dark=%v state=%v: background painted at %v", dark, state, p)
+				}
+			}
+			if _, _, _, a := img.At(102, 102).RGBA(); state == StateIdle && a != 0xffff {
+				t.Fatal("plus sign is missing")
 			}
 		}
 	}

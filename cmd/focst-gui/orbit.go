@@ -56,7 +56,9 @@ type orbitFrame struct {
 	progress, angle float64
 }
 
-func blend(a, b color.NRGBA, k float64) color.NRGBA {
+// Interpolate premultiplied channels so the window shows through the
+// background and the antialiased edges, even on a scaled canvas.
+func blend(a, b color.RGBA, k float64) color.RGBA {
 	if k <= 0 {
 		return a
 	}
@@ -64,7 +66,7 @@ func blend(a, b color.NRGBA, k float64) color.NRGBA {
 		return b
 	}
 	mix := func(a, b uint8) uint8 { return uint8(float64(a)*(1-k) + float64(b)*k + .5) }
-	return color.NRGBA{mix(a.R, b.R), mix(a.G, b.G), mix(a.B, b.B), 255}
+	return color.RGBA{mix(a.R, b.R), mix(a.G, b.G), mix(a.B, b.B), mix(a.A, b.A)}
 }
 
 func lineDistance(x, y, x1, y1, x2, y2 float64) float64 {
@@ -76,26 +78,25 @@ func lineDistance(x, y, x1, y1, x2, y2 float64) float64 {
 // Render the track and the moving light at the same radius. The light follows
 // elapsed time, never the number or completion order of in-flight requests.
 func (f orbitFrame) image(w, h int) image.Image {
-	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	scale := float64(min(w, h)) / 204
 	if scale == 0 {
 		return img
 	}
-	bg, ink, fire, glint := color.NRGBA{251, 249, 244, 255}, color.NRGBA{43, 42, 39, 255}, color.NRGBA{207, 72, 20, 255}, color.NRGBA{251, 111, 40, 255}
+	ink, fire, glint := color.RGBA{43, 42, 39, 255}, color.RGBA{207, 72, 20, 255}, color.RGBA{251, 111, 40, 255}
 	if f.dark {
-		bg = color.NRGBA{26, 28, 29, 255}
-		ink = color.NRGBA{246, 244, 238, 255}
-		fire = color.NRGBA{255, 111, 53, 255}
-		glint = color.NRGBA{255, 246, 215, 255}
+		ink = color.RGBA{246, 244, 238, 255}
+		fire = color.RGBA{255, 111, 53, 255}
+		glint = color.RGBA{255, 246, 215, 255}
 	}
-	track := blend(bg, ink, .16)
+	track := blend(color.RGBA{}, ink, .16)
 	const r = 73
 	mx, my := r*math.Sin(f.angle), -r*math.Cos(f.angle)
 	for j := 0; j < h; j++ {
 		y := (float64(j) + .5 - float64(h)/2) / scale
 		for i := 0; i < w; i++ {
 			x := (float64(i) + .5 - float64(w)/2) / scale
-			c := bg
+			var c color.RGBA
 			if f.state == StateIdle {
 				if math.Abs(x) < 29 && math.Abs(y) < 29 {
 					d := min(lineDistance(x, y, -26, 0, 26, 0), lineDistance(x, y, 0, -26, 0, 26))
@@ -115,15 +116,15 @@ func (f orbitFrame) image(w, h int) image.Image {
 							c = blend(c, fire, (1-trail/1.98)*min(1, max(0, .5+(1-d)*scale)))
 						}
 					} else if a <= f.progress*tau && f.progress > 0 {
-						warm := blend(fire, color.NRGBA{255, 211, 152, 255}, .75*(1-a/tau))
+						warm := blend(fire, color.RGBA{255, 211, 152, 255}, .75*(1-a/tau))
 						c = blend(c, warm, .5+(1-d)*scale)
 					}
 				}
 				if f.state == StateProcessing && math.Abs(mx-x) < 26 && math.Abs(my-y) < 26 {
 					radius := math.Hypot(x-mx, y-my)
-					c = blend(c, color.NRGBA{255, 166, 87, 255}, .36*math.Pow(max(0, 1-radius/26), 2))
+					c = blend(c, color.RGBA{255, 166, 87, 255}, .36*math.Pow(max(0, 1-radius/26), 2))
 					if !f.dark {
-						c = blend(c, bg, .5+(6-radius)*scale)
+						c = blend(c, color.RGBA{}, .5+(6-radius)*scale)
 					}
 					c = blend(c, glint, .5+(4.8-radius)*scale)
 				}
@@ -140,7 +141,7 @@ func (f orbitFrame) image(w, h int) image.Image {
 					c = blend(c, ink, .5+(1.6-dist)*scale)
 				}
 			}
-			img.SetNRGBA(i, j, c)
+			img.SetRGBA(i, j, c)
 		}
 	}
 	return img
