@@ -135,6 +135,11 @@ func (a *focstApp) startTranslation(input string) {
 		a.display(state)
 		return
 	}
+	if p := a.panel; p != nil && !p.flush() {
+		p.window.RequestFocus()
+		dialog.ShowInformation("Invalid settings", "Correct the highlighted settings or close Settings to use the last saved values.", p.window)
+		return
+	}
 	c := a.config
 	cfg, err := c.Selection.config()
 	if err != nil {

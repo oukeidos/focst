@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -22,53 +23,45 @@ import (
 	"github.com/oukeidos/focst/internal/pipeline"
 )
 
-func field(value string) *widget.Entry { e := widget.NewEntry(); e.SetText(value); return e }
-func integer(e *widget.Entry) int      { v, _ := strconv.Atoi(strings.TrimSpace(e.Text)); return v }
-func options(vals []string, value string) *widget.Select {
-	s := widget.NewSelect(vals, nil)
-	s.SetSelected(value)
-	return s
-}
+func integer(e *settingEntry) int { v, _ := strconv.Atoi(strings.TrimSpace(e.Text)); return v }
 
 func (a *focstApp) translationTab(p *settingsPanel) fyne.CanvasObject {
-	draft := &p.draft.Selection
-	space, footer := container.NewStack(), container.NewHBox()
-	cloud, saveCloud := cloudEditor(p)
+	selection := &a.config.Selection
+	space := container.NewStack()
+	cloud := container.NewVScroll(a.cloudEditor(p))
 	var local fyne.CanvasObject
-	var saveLocal func() error
 	initial := "Cloud"
-	if draft.Local {
+	if selection.Local {
 		initial = "Local"
 	}
 	switchMode := func(choice string) {
-		draft.Local = choice == "Local"
+		p.flush()
+		enabled := choice == "Local"
 		space.RemoveAll()
-		if draft.Local {
+		if enabled {
 			if local == nil {
-				local, saveLocal = a.localEditor(p.window, draft, footer)
+				footer := container.NewHBox()
+				editor := a.localEditor(p, footer)
+				local = container.NewBorder(nil, stack(10, widget.NewSeparator(), footer), nil, nil, container.NewVScroll(editor))
 			}
 			space.Add(local)
-			footer.Show()
 		} else {
 			space.Add(cloud)
-			footer.Hide()
+		}
+		if enabled != selection.Local {
+			selection.Local = enabled
+			a.saveConfig()
 		}
 	}
 	mode := segments([]string{"Cloud", "Local"}, initial, switchMode)
 	switchMode(initial)
-	p.applyTranslation = func() error {
-		if draft.Local {
-			return saveLocal()
-		}
-		return saveCloud()
-	}
-	return page("Translation", mode.box, container.NewVScroll(space), a.actions(p, footer))
+	return page("Translation", mode.box, space, nil)
 }
 
 const modelDefault = "Model default"
 
-func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
-	draft := &p.draft.Selection
+func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
+	selection := &a.config.Selection
 	presets := pipeline.CloudPresets()
 	labels := []string{"GPT-6.2 Sol", "GPT-6 Luna", "Gemini Helium", "Custom"}
 	preset := options(labels, "Custom")
@@ -82,7 +75,7 @@ func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
 	p.updateLayout = func() {
 		editing = true
 		defer func() { editing = false }()
-		t := language.Languages[p.draft.TargetLang]
+		t := language.Languages[a.config.TargetLang]
 		index := cpl.SelectedIndex()
 		cpl.SetOptions([]string{"Off", fmt.Sprintf("%d · %s", t.DefaultCPL, t.Name)})
 		cpl.SetSelectedIndex(index)
@@ -125,7 +118,7 @@ func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
 			cpl.SetSelectedIndex(0)
 		}
 	}
-	populate(draft.Cloud)
+	populate(selection.Cloud)
 	service := func() string {
 		for _, id := range providers {
 			if providerName(id) == route.Selected {
@@ -141,6 +134,30 @@ func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
 			editing = false
 		}
 	}
+	limit.OnChanged = func(string) { custom() }
+	concurrency.OnChanged = limit.OnChanged
+	group := p.auto(func() error {
+		if level.Selected == "" {
+			return fmt.Errorf("choose a reasoning level for this provider")
+		}
+		effort := level.Selected
+		if effort == modelDefault {
+			effort = ""
+		}
+		choice := cloudChoice{service(), strings.TrimSpace(model.Text), effort, integer(concurrency), integer(limit), cpl.SelectedIndex() == 1}
+		cfg, err := choice.config()
+		if err != nil {
+			return err
+		}
+		choice.Model = cfg.Model
+		selection.Cloud = choice
+		if preset.Selected == "Custom" || choice.Provider == pipeline.ProviderOpenAI {
+			selection.Custom = choice
+		}
+		a.saveConfig()
+		return nil
+	}, model, limit, concurrency)
+
 	preset.OnChanged = func(s string) {
 		if editing {
 			return
@@ -148,11 +165,13 @@ func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
 		i := slices.Index(labels, s)
 		if i >= 0 && i < len(presets) {
 			populate(presetChoice(presets[i]))
+			group.changed()
 			return
 		}
-		if draft.Custom.Model != "" {
-			populate(draft.Custom)
+		if selection.Custom.Model != "" {
+			populate(selection.Custom)
 			custom()
+			group.changed()
 		}
 	}
 	route.OnChanged = func(_ string) {
@@ -161,7 +180,7 @@ func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
 		}
 		oldLevel := level.Selected
 		editing = true
-		defer func() { editing = false }()
+		defer func() { editing = false; group.changed() }()
 		known := false
 		for _, pr := range presets {
 			if pr.Model != model.Text && strings.TrimPrefix(pr.Model, "openai/") != model.Text {
@@ -180,53 +199,40 @@ func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
 		if slices.Contains(level.Options, oldLevel) {
 			level.SetSelected(oldLevel)
 		} else {
-			level.ClearSelected()
+			level.SetSelected(modelDefault)
 		}
 	}
 	model.SetPlaceHolder("Enter any supported model ID")
+	modelChanged := model.OnChanged
 	model.OnChanged = func(value string) {
+		modelChanged(value)
 		if editing {
 			return
 		}
 		custom()
+		editing = true
+		defer func() { editing = false }()
 		previous := level.Selected
 		setLevels(service(), value)
 		if !slices.Contains(level.Options, previous) {
 			level.SetSelected(modelDefault)
 		}
 	}
-	level.OnChanged = func(string) { custom() }
-	limit.OnChanged = func(string) { custom() }
-	concurrency.OnChanged = func(string) { custom() }
-	p.cloudProvider = service
-	cpl.OnChanged = func(string) { custom() }
+	level.OnChanged = func(string) {
+		if !editing {
+			custom()
+			group.changed()
+		}
+	}
+	cpl.OnChanged = level.OnChanged
 	form := stack(9, columns(labeled("Preset", preset), labeled("Provider", route)), labeled("Model ID", model), labeled("Reasoning", level),
 		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", limit)),
 		inset(6, 4, 0, 0, widget.NewSeparator()), bold("Subtitle layout"),
-		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help)
-	return form, func() error {
-		if level.Selected == "" {
-			return fmt.Errorf("choose a reasoning level for this provider")
-		}
-		effort := level.Selected
-		if effort == modelDefault {
-			effort = ""
-		}
-		choice := cloudChoice{service(), strings.TrimSpace(model.Text), effort, integer(concurrency), integer(limit), cpl.SelectedIndex() == 1}
-		cfg, err := choice.config()
-		if err != nil {
-			return err
-		}
-		choice.Model = cfg.Model
-		draft.Cloud = choice
-		if preset.Selected == "Custom" || choice.Provider == pipeline.ProviderOpenAI {
-			draft.Custom = choice
-		}
-		return nil
-	}
+		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help, group.message)
+	return form
 }
 
-func fileField(w fyne.Window, e *widget.Entry) fyne.CanvasObject {
+func fileField(w fyne.Window, e *settingEntry) fyne.CanvasObject {
 	return container.NewBorder(nil, nil, nil, widget.NewButtonWithIcon("", theme.FolderOpenIcon(), func() {
 		if e.Disabled() {
 			return
@@ -245,10 +251,12 @@ func fileField(w fyne.Window, e *widget.Entry) fyne.CanvasObject {
 	}), e)
 }
 
-func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Container) (fyne.CanvasObject, func() error) {
+func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyne.CanvasObject {
+	w := panel.window
+	selection := &a.config.Selection
 	profiles, loadErr := llamaserver.LoadProfiles()
 	if loadErr != nil {
-		return widget.NewLabel(loadErr.Error()), func() error { return loadErr }
+		return caption(loadErr.Error())
 	}
 	var names []string
 	for name := range profiles {
@@ -257,18 +265,19 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 	slices.Sort(names)
 	const blank = "New profile…"
 	const gemma = "Use Gemma 4 31B template…"
-	picked := options(append(names, blank, gemma), draft.Profile)
+	picked := options(append(names, blank, gemma), selection.Profile)
 	name, alias, bin, gguf, mtpPath, endpoint := field(""), field(""), field(""), field(""), field(""), field("")
 	bin.SetPlaceHolder("llama-server on PATH")
 	alias.SetPlaceHolder("Model ID or server alias")
 	ctx, slots, tokens, concurrency, port, timeout, layers := field(""), field(""), field(""), field(""), field(""), field(""), field("")
-	extra := widget.NewMultiLineEntry()
+	extra := field("")
+	extra.MultiLine = true
 	extra.SetMinRowsVisible(3)
 	extra.SetPlaceHolder("One argument per line")
 	auto := options([]string{"Managed llama.cpp", "External server"}, "Managed llama.cpp")
-	stay := widget.NewCheck("Keep loaded until FoCST closes", nil)
-	mtp := widget.NewCheck("Use MTP", nil)
-	gpu := widget.NewCheck("Require all layers on GPU", nil)
+	stay := check("Keep loaded until FoCST closes", nil)
+	mtp := check("Use MTP", nil)
+	gpu := check("Require all layers on GPU", nil)
 	reasoning := options([]string{modelDefault, "off", "on", "auto"}, modelDefault)
 	cache := options([]string{modelDefault, "q8_0", "f16", "q4_0", "q4_1", "q5_0", "q5_1"}, modelDefault)
 	flash := options([]string{modelDefault, "on", "off", "auto"}, modelDefault)
@@ -278,7 +287,7 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 		}
 		return value
 	}
-	raw := func(s *widget.Select) string {
+	raw := func(s *settingSelect) string {
 		if s.Selected == modelDefault {
 			return ""
 		}
@@ -351,10 +360,12 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 			stop.Hide()
 		}
 	}
-	auto.OnChanged = func(string) { update() }
-	gpu.OnChanged = func(bool) { update() }
-	mtp.OnChanged = gpu.OnChanged
+	loading := false
+	selected := ""
 	load := func(id string) {
+		loading = true
+		selected = id
+		defer func() { loading = false; panel.localDirty = false }()
 		p, ok := profiles[id]
 		if !ok {
 			if id == gemma {
@@ -372,7 +383,7 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 		gguf.SetText(l.ModelPath)
 		mtpPath.SetText(l.MTPPath)
 		endpoint.SetText(l.BaseURL)
-		for e, n := range map[*widget.Entry]int{ctx: l.CtxSize, slots: l.Parallel, tokens: p.MaxTokens, concurrency: p.Concurrency, port: l.Port, timeout: int(l.LoadTimeout / time.Second)} {
+		for e, n := range map[*settingEntry]int{ctx: l.CtxSize, slots: l.Parallel, tokens: p.MaxTokens, concurrency: p.Concurrency, port: l.Port, timeout: int(l.LoadTimeout / time.Second)} {
 			e.SetText(strconv.Itoa(n))
 		}
 		layers.SetText(l.GPULayers)
@@ -394,7 +405,54 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 		picked.SetSelected(blank)
 	}
 	load(picked.Selected)
-	picked.OnChanged = load
+	selectProfile := func(id string) {
+		load(id)
+		if _, ok := profiles[id]; ok {
+			selection.Profile = id
+			a.saveConfig()
+		} else {
+			status.SetText("Save to activate")
+		}
+	}
+	picked.OnChanged = func(id string) {
+		if loading || selected == id {
+			return
+		}
+		if !panel.localDirty {
+			selectProfile(id)
+			return
+		}
+		dialog.ShowConfirm("Switch profile", "Discard unsaved profile changes?", func(ok bool) {
+			if ok {
+				selectProfile(id)
+				return
+			}
+			loading = true
+			picked.SetSelected(selected)
+			loading = false
+		}, w)
+	}
+	modified := func(refresh bool) {
+		if loading {
+			return
+		}
+		panel.localDirty = true
+		if !a.serverBusy {
+			if refresh {
+				update()
+			}
+			status.SetText("Unsaved edits")
+		}
+	}
+	for _, e := range []*settingEntry{name, alias, bin, gguf, mtpPath, endpoint, ctx, slots, tokens, concurrency, port, timeout, layers, extra} {
+		e.OnChanged = func(string) { modified(false) }
+	}
+	for _, v := range []*settingSelect{auto, reasoning, cache, flash} {
+		v.OnChanged = func(string) { modified(true) }
+	}
+	for _, v := range []*settingCheck{stay, mtp, gpu} {
+		v.OnChanged = func(bool) { modified(true) }
+	}
 	read := func() (string, llamaserver.Profile, error) {
 		id := strings.TrimSpace(name.Text)
 		p := llamaserver.DefaultProfile()
@@ -494,19 +552,43 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 	body := stack(8, columns(labeled("Profile", picked), labeled("Server", auto)),
 		columns(labeled("Profile name", container.NewBorder(nil, nil, nil, copyProfile, name)), labeled("Model ID", alias)), external, managed,
 		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)))
-	return body, func() error {
+	save := func() error {
 		id, p, err := read()
 		if err != nil {
 			return err
 		}
-		if _, exists := profiles[id]; exists && picked.Selected != id {
-			return fmt.Errorf("profile name already exists")
-		}
-		profiles[id] = p
-		if err = llamaserver.SaveProfiles(profiles); err != nil {
+		latest, err := llamaserver.LoadProfiles()
+		if err != nil {
 			return err
 		}
-		draft.Profile = id
+		if _, exists := latest[id]; exists && picked.Selected != id {
+			return fmt.Errorf("profile name already exists")
+		}
+		latest[id] = p
+		if err = llamaserver.SaveProfiles(latest); err != nil {
+			return err
+		}
+		profiles = latest
+		names = names[:0]
+		for key := range profiles {
+			names = append(names, key)
+		}
+		slices.Sort(names)
+		loading = true
+		picked.SetOptions(append(names, blank, gemma))
+		picked.SetSelected(id)
+		selectProfile(id)
 		return nil
 	}
+	saveButton := widget.NewButton("Save profile", func() {
+		if err := save(); err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
+		status.SetText("Saved")
+	})
+	saveButton.Importance = widget.HighImportance
+	footer.Add(layout.NewSpacer())
+	footer.Add(saveButton)
+	return body
 }

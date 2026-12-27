@@ -83,32 +83,32 @@ func TestSavedJobActions(t *testing.T) {
 	}
 }
 
-func TestPanelDraftAndAdvanced(t *testing.T) {
+func TestPanelAutoSaveAndAdvanced(t *testing.T) {
 	app := guiFixture(t)
 	a := newFocstApp(app.NewWindow("FoCST"))
 	a.showSettingsWindow()
 	p := a.panel
-	cloud := widgets[*widget.Select](p.content)
+	cloud := widgets[*settingSelect](p.content)
 	cloud[3].SetSelectedIndex(1)
 	p.selectPage("Languages")
 	press(t, p.content, "Swap languages")
-	if !strings.Contains(cloud[3].Selected, "Japanese") || a.config.SourceLang != "ja" {
+	if !strings.Contains(cloud[3].Selected, "Japanese") || a.config.SourceLang != "ko" {
 		t.Fatal(cloud[3].Selected)
 	}
 	p.selectPage("Advanced")
-	fields := widgets[*widget.Entry](p.content)
+	fields := widgets[*settingEntry](p.content)
 	if !strings.Contains(fields[4].PlaceHolder, "5") {
 		t.Fatal("missing automatic attempts")
 	}
 	for i, s := range []string{"80", "0", "81", "90", "4", "95"} {
 		fields[i].SetText(s)
 	}
-	if p.applyAdvanced() == nil {
+	if p.flush() {
 		t.Fatal("accepted inconsistent bounds")
 	}
 	fields[2].SetText("70")
 	fields[4].SetText("bad")
-	if p.applyAdvanced() == nil {
+	if p.flush() {
 		t.Fatal("accepted invalid attempts")
 	}
 	fields[4].SetText("4")
@@ -124,7 +124,7 @@ func TestPanelDraftAndAdvanced(t *testing.T) {
 	if fields[5].Disabled() || fields[5].Text != "95" {
 		t.Fatal("timeout lost")
 	}
-	press(t, p.content, "Apply")
+	p.window.Canvas().OnTypedKey()(&fyne.KeyEvent{Name: fyne.KeyEscape})
 	a.loadConfig()
 	c := a.config
 	if c.SourceLang != "ko" || c.TargetLang != "ja" || !c.Selection.Cloud.PromptCPL {
@@ -143,22 +143,23 @@ func TestPanelDraftAndAdvanced(t *testing.T) {
 	a.showSettingsWindow()
 	p = a.panel
 	p.selectPage("Advanced")
-	checks := widgets[*widget.Check](p.content)
+	checks := widgets[*settingCheck](p.content)
 	for _, check := range checks {
 		if check.Text == "Sentence-aware" {
 			check.SetChecked(false)
 		}
 	}
-	if err := p.applyAdvanced(); err != nil || !p.draft.FixedChunks {
-		t.Fatal(err)
+	if !a.config.FixedChunks {
+		t.Fatal("did not switch to fixed chunks")
 	}
 	press(t, p.content, "Reset defaults")
-	if err := p.applyAdvanced(); err != nil || p.draft.FixedChunks || p.draft.ChunkSize != 100 || p.draft.Attempts != 0 {
-		t.Fatal(err)
+	if a.config.FixedChunks || a.config.ChunkSize != 100 || a.config.Attempts != 0 {
+		t.Fatal("reset did not update settings")
 	}
-	press(t, p.content, "Cancel")
-	if a.config.ChunkSize != 80 {
-		t.Fatal("cancel applied draft")
+	p.window.Close()
+	a.loadConfig()
+	if a.config.ChunkSize != 100 {
+		t.Fatal("reset did not persist")
 	}
 }
 
@@ -179,8 +180,8 @@ func TestNamesPreferences(t *testing.T) {
 	p := a.panel
 	p.selectPage("Names")
 	view := p.pages["Names"]
-	var provider *widget.Select
-	for _, v := range widgets[*widget.Select](view) {
+	var provider *settingSelect
+	for _, v := range widgets[*settingSelect](view) {
 		if v.Selected == "OpenAI" {
 			provider = v
 		}
@@ -188,7 +189,7 @@ func TestNamesPreferences(t *testing.T) {
 	if provider == nil {
 		t.Fatal("provider")
 	}
-	fields := widgets[*widget.Entry](view)
+	fields := widgets[*settingEntry](view)
 	if !fields[0].Disabled() || fields[0].Text != metadata.DefaultOpenAINamesModel {
 		t.Fatal("direct model")
 	}
@@ -197,7 +198,7 @@ func TestNamesPreferences(t *testing.T) {
 	fields[1].SetText("11111")
 	provider.SetSelected("OpenAI")
 	provider.SetSelected("OpenRouter")
-	press(t, view, "Save settings")
+
 	a.loadConfig()
 	if a.config.NamesProvider != "openrouter" || a.config.NamesModel != "vendor/model" || a.config.ExtractionMaxTokens != 11111 || a.config.Selection != prior {
 		t.Fatal(a.config)
@@ -274,7 +275,7 @@ func TestSessionDictionaryAndLocalDraft(t *testing.T) {
 	p.selectPage("Names")
 	press(t, p.content, "Dictionary")
 	press(t, p.content, "Add name")
-	fields := widgets[*widget.Entry](p.content)
+	fields := widgets[*settingEntry](p.content)
 	fields[0].SetText("ソラ")
 	fields[1].SetText("소라")
 	if !p.namesDirty || len(a.config.NamesMapping) > 0 {
@@ -286,17 +287,111 @@ func TestSessionDictionaryAndLocalDraft(t *testing.T) {
 	}
 	p.selectPage("Translation")
 	press(t, p.content, "Local")
-	local := widgets[*widget.Select](p.content)
+	local := widgets[*settingSelect](p.content)
 	local[1].SetSelected("External server")
-	fields = widgets[*widget.Entry](p.content)
+	fields = widgets[*settingEntry](p.content)
 	fields[0].SetText("Test profile")
 	fields[1].SetText("test-model")
 	fields[2].SetText("http://localhost:9931/v1")
 	press(t, p.content, "Cloud")
 	press(t, p.content, "Local")
-	press(t, p.content, "Apply")
+	if !p.localDirty || a.config.Selection.Profile != "" {
+		t.Fatal("profile edits must stay in draft")
+	}
+	press(t, p.content, "Save profile")
+	if p.localDirty || a.panel != p {
+		t.Fatal("saving should clear edits and leave the editor open")
+	}
+	fields[1].SetText("edited-but-not-saved")
+	p.selectPage("Advanced")
+	press(t, p.content, "Reset defaults")
 	cfg, err := a.config.Selection.config()
 	if err != nil || cfg.Provider != "local" || cfg.Model != "test-model" || cfg.BaseURL != "http://localhost:9931/v1" || a.config.NamesMapping["ソラ"] != "소라" {
 		t.Fatal(err, cfg.Provider, cfg.Model, cfg.BaseURL)
+	}
+}
+
+func TestAutoSaveEntryAndEscape(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	p := a.panel
+	canvas := p.window.Canvas()
+	fields := widgets[*settingEntry](p.content)
+	model, count := fields[0], fields[1]
+	prior := a.config.Selection.Cloud
+	canvas.Focus(model)
+	model.SetText("vendor/new-model")
+	if a.config.Selection.Cloud != prior {
+		t.Fatal("stored partial ID")
+	}
+	canvas.Focus(count)
+	if got := loadSelection(app.Preferences()).Cloud.Model; got != "vendor/new-model" {
+		t.Fatal("focus loss did not commit model", got)
+	}
+	count.SetText("0")
+	count.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if a.config.Selection.Cloud.Concurrency != prior.Concurrency || p.flush() {
+		t.Fatal("stored invalid concurrency")
+	}
+	count.SetText("11")
+	count.TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
+	if loadSelection(app.Preferences()).Cloud.Concurrency != 11 {
+		t.Fatal("enter did not commit")
+	}
+	count.SetText("12")
+	count.TypedKey(&fyne.KeyEvent{Name: fyne.KeyEscape})
+	if a.panel != nil || loadSelection(app.Preferences()).Cloud.Concurrency != 12 {
+		t.Fatal("escape failed to save and close")
+	}
+}
+
+func TestInvalidEntriesDoNotOverwriteOtherSettings(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	p := a.panel
+	defer p.window.Close()
+	p.selectPage("Advanced")
+	fields := widgets[*settingEntry](p.content)
+	fields[0].SetText("201")
+	fields[1].SetText("2")
+	fields[4].SetText("x")
+	for _, cb := range widgets[*settingCheck](p.content) {
+		if cb.Text == "Preprocessing" {
+			cb.SetChecked(false)
+		}
+	}
+	if p.flush() {
+		t.Fatal("invalid settings accepted")
+	}
+	a.loadConfig()
+	if a.config.ChunkSize != 100 || a.config.ContextSize != 2 || a.config.Attempts != 0 || !a.config.NoPreprocess {
+		t.Fatal(a.config)
+	}
+	a.closeSettings(p)
+	if a.panel == nil || p.window.Canvas().Overlays().Top() == nil {
+		t.Fatal("closed without warning")
+	}
+}
+
+func TestAutoSaveLanguagesRefreshNames(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.config.NamesMapping = map[string]string{"ソラ": "소라"}
+	a.showSettingsWindow()
+	p := a.panel
+	defer p.window.Close()
+	p.selectPage("Languages")
+	press(t, p.content, "Swap languages")
+	if app.Preferences().String("SourceLang") != "ko" || len(a.config.NamesMapping) != 0 {
+		t.Fatal("language or dictionary not updated")
+	}
+	p.selectPage("Names")
+	press(t, p.content, "Add name")
+	p.selectPage("Languages")
+	press(t, p.content, "Swap languages")
+	if a.config.SourceLang != "ko" || !p.namesDirty {
+		t.Fatal("lost dictionary draft")
 	}
 }

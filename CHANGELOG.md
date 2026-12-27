@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- GUI settings now save automatically and close with Esc or the window close button. Profile edits, dictionary edits and API keys retain explicit save controls.
+
 - Redesigned GUI settings, added OpenRouter name extraction and chunk, retry and timeout controls, and separated New translation from Resume after stopping.
 
 - Added System, Light and Dark themes and adjustable UI scaling in GUI settings. Changes apply immediately and persist across launches.

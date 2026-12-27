@@ -104,6 +104,9 @@ func (a *focstApp) setupUI() {
 func (a *focstApp) routeLabel() string {
 	s := a.config.Selection
 	if s.Local {
+		if s.Profile == "" {
+			return "Select profile · Local"
+		}
 		return shorten(s.Profile, 22) + " · Local"
 	}
 	label := shorten(s.Cloud.Model, 18)

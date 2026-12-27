@@ -69,7 +69,8 @@ func scaleLabel(percent int) string {
 	return fmt.Sprintf("%d%%", percent)
 }
 
-func (a *focstApp) appearanceTab(w fyne.Window) fyne.CanvasObject {
+func (a *focstApp) appearanceTab(p *settingsPanel) fyne.CanvasObject {
+	w := p.window
 	modes := segments([]string{systemTheme, lightTheme, darkTheme}, a.appearance.mode, nil)
 	choices := []string{scaleLabel(0)}
 	for n := minScale; n <= maxScale; n += scaleStep {
@@ -108,7 +109,12 @@ func (a *focstApp) appearanceTab(w fyne.Window) fyne.CanvasObject {
 	}
 	modes.changed = update
 	scale.OnChanged = update
-	preview := container.NewCenter(stack(6, bold(a.routeLabel()), container.NewCenter(widget.NewLabel(strings.ToUpper(a.config.SourceLang+"  →  "+a.config.TargetLang)))))
+	model, pair := bold(""), widget.NewLabel("")
+	p.refreshAppearance = func() {
+		model.SetText(a.routeLabel())
+		pair.SetText(strings.ToUpper(a.config.SourceLang + "  →  " + a.config.TargetLang))
+	}
+	preview := container.NewCenter(stack(6, model, container.NewCenter(pair)))
 	body := stack(16, labeled("Theme", modes.box), widget.NewSeparator(), labeled("UI scale", scale),
 		caption("Changes apply immediately to FoCST. Auto follows the display scale."), widget.NewSeparator(), bold("Preview"), preview)
 	return page("Appearance", nil, container.NewVScroll(body), nil)

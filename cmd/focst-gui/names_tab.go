@@ -22,10 +22,9 @@ import (
 )
 
 func (a *focstApp) namesTab(p *settingsPanel) fyne.CanvasObject {
-	w := p.window
 	var tabs *switcher
 	dictionary, review := a.dictionaryEditor(p)
-	extract := a.extractionEditor(w, func(m map[string]string) {
+	extract := a.extractionEditor(p, func(m map[string]string) {
 		review(m)
 		tabs.selectValue("Dictionary")
 	})
@@ -48,7 +47,8 @@ func (a *focstApp) namesTab(p *settingsPanel) fyne.CanvasObject {
 	return page("Names", tabs.box, body, nil)
 }
 
-func (a *focstApp) extractionEditor(w fyne.Window, review func(map[string]string)) fyne.CanvasObject {
+func (a *focstApp) extractionEditor(p *settingsPanel, review func(map[string]string)) fyne.CanvasObject {
+	w := p.window
 	c := &a.config
 	provider := options([]string{"OpenRouter", "OpenAI"}, providerName(c.NamesProvider))
 	model := field(c.NamesModel)
@@ -57,18 +57,22 @@ func (a *focstApp) extractionEditor(w fyne.Window, review func(map[string]string
 	kind := options([]string{"movie", "drama", "animation"}, "movie")
 	help := caption("")
 	routerModel := c.NamesModel
-	provider.OnChanged = func(name string) {
+	refreshHelp := func() {
+		help.SetText(fmt.Sprintf("%s → %s · Web search via %s may incur charges. Only title details and the language pair are sent.", language.Languages[c.SourceLang].Name, language.Languages[c.TargetLang].Name, provider.Selected))
+	}
+	refreshDictionary := p.updateNames
+	p.updateNames = func() { refreshDictionary(); refreshHelp() }
+	showProvider := func(name string) {
 		if name == "OpenAI" {
-			routerModel = model.Text
 			model.SetText(metadata.DefaultOpenAINamesModel)
 			model.Disable()
 		} else {
 			model.Enable()
 			model.SetText(routerModel)
 		}
-		help.SetText(fmt.Sprintf("%s → %s · Web search via %s may incur charges. Only title details and the language pair are sent.", language.Languages[c.SourceLang].Name, language.Languages[c.TargetLang].Name, name))
+		refreshHelp()
 	}
-	provider.OnChanged(provider.Selected)
+	showProvider(provider.Selected)
 	save := func() (extractionRequest, error) {
 		r := extractionRequest{source: c.SourceLang, target: c.TargetLang, workType: kind.Selected, title: strings.TrimSpace(title.Text), year: strings.TrimSpace(year.Text), provider: pipeline.ProviderOpenAI, model: strings.TrimSpace(model.Text)}
 		if provider.Selected == "OpenRouter" {
@@ -90,23 +94,20 @@ func (a *focstApp) extractionEditor(w fyne.Window, review func(map[string]string
 		return r, nil
 	}
 	status := caption("")
-	store := smallButton("Save settings", func() {
-		if _, err := save(); err != nil {
-			dialog.ShowError(err, w)
-			return
+	group := p.auto(func() error { _, err := save(); return err }, model, limit)
+	provider.OnChanged = func(name string) {
+		if name == "OpenAI" && strings.TrimSpace(model.Text) != "" {
+			routerModel = model.Text
 		}
-		status.SetText("Extraction settings saved")
-	})
+		showProvider(name)
+		group.changed()
+	}
 	run := widget.NewButtonWithIcon("Extract names", theme.SearchIcon(), nil)
 	run.Importance = widget.HighImportance
 	running := false
 	run.OnTapped = func() {
 		if running {
 			a.cancelActive("cancel extraction")
-			return
-		}
-		if a.panel.draft.SourceLang != c.SourceLang || a.panel.draft.TargetLang != c.TargetLang {
-			dialog.ShowInformation("Languages", "Apply the new language pair before extracting names.", w)
 			return
 		}
 		if strings.TrimSpace(title.Text) == "" {
@@ -121,10 +122,10 @@ func (a *focstApp) extractionEditor(w fyne.Window, review func(map[string]string
 		running = true
 		run.SetText("Cancel")
 		status.SetText("Searching via " + provider.Selected + "…")
-		store.Disable()
+
 		a.startNameExtraction(r, w, func(mapping map[string]string, err error) {
 			running = false
-			store.Enable()
+
 			run.SetText("Extract names")
 			status.SetText("")
 			if errors.Is(err, context.Canceled) {
@@ -146,12 +147,12 @@ func (a *focstApp) extractionEditor(w fyne.Window, review func(map[string]string
 	}
 	form := stack(10, columns(labeled("Provider", provider), labeled("Model ID", model)),
 		columns(labeled("Max output tokens", limit), labeled("Reasoning", widget.NewLabel("Medium"))),
-		widget.NewSeparator(), bold("Title details"), labeled("Title", title), columns(labeled("Type", kind), labeled("Year", year)), help)
-	footer := container.NewBorder(nil, nil, nil, container.NewHBox(store, run), status)
+		widget.NewSeparator(), bold("Title details"), labeled("Title", title), columns(labeled("Type", kind), labeled("Year", year)), help, group.message)
+	footer := container.NewBorder(nil, nil, nil, run, status)
 	return container.NewBorder(nil, stack(10, widget.NewSeparator(), footer), nil, nil, container.NewVScroll(form))
 }
 
-type nameRow struct{ source, target *widget.Entry }
+type nameRow struct{ source, target *settingEntry }
 
 func readNames(rows []*nameRow) (map[string]string, error) {
 	m := make(map[string]string, len(rows))
@@ -206,7 +207,7 @@ func (a *focstApp) dictionaryEditor(p *settingsPanel) (fyne.CanvasObject, func(m
 		chosen = emptyDictionaryName
 	}
 	picker := options(nil, "")
-	showAll := widget.NewCheck("Show all dictionaries", nil)
+	showAll := check("Show all dictionaries", nil)
 	del := widget.NewButtonWithIcon("", theme.DeleteIcon(), nil)
 	overwrite := widget.NewButton("Overwrite", nil)
 	labels := map[string]string{}
@@ -368,8 +369,16 @@ func (a *focstApp) dictionaryEditor(p *settingsPanel) (fyne.CanvasObject, func(m
 		scroll.ScrollToBottom()
 		w.Canvas().Focus(entries[len(entries)-1].source)
 	})
+	sourceLabel, targetLabel := bold(language.Languages[c.SourceLang].Name), bold(language.Languages[c.TargetLang].Name)
+	p.updateNames = func() {
+		sourceLabel.SetText(language.Languages[c.SourceLang].Name)
+		targetLabel.SetText(language.Languages[c.TargetLang].Name)
+		chosen = emptyDictionaryName
+		rebuild(c.NamesMapping)
+		refresh()
+	}
 	top := stack(6, labeled("Active dictionary", container.NewBorder(nil, nil, nil, del, picker)), showAll, widget.NewSeparator(),
-		container.NewBorder(nil, nil, bold("Entries"), container.NewHBox(discard, plus)), columns(bold(language.Languages[c.SourceLang].Name), bold(language.Languages[c.TargetLang].Name)))
+		container.NewBorder(nil, nil, bold("Entries"), container.NewHBox(discard, plus)), columns(sourceLabel, targetLabel))
 	footer := stack(8, widget.NewSeparator(), container.NewBorder(nil, nil, nil, container.NewHBox(overwrite, saveAs, use), status))
 	return container.NewBorder(top, footer, nil, nil, scroll), func(m map[string]string) {
 		accept := func() {

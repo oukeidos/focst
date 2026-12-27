@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"path/filepath"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -112,20 +113,23 @@ func segments(values []string, initial string, onChange func(string)) *switcher 
 }
 
 type settingsPanel struct {
-	window                                    fyne.Window
-	namesDirty                                bool
-	content                                   *fyne.Container
-	pages                                     map[string]fyne.CanvasObject
-	nav                                       *switcher
-	draft                                     AppConfig
-	cloudProvider                             func() string
-	applyTranslation                          func() error
-	applyAdvanced                             func() error
-	updateLayout, updateRequests, refreshKeys func()
+	window                                                       fyne.Window
+	namesDirty                                                   bool
+	content                                                      *fyne.Container
+	pages                                                        map[string]fyne.CanvasObject
+	nav                                                          *switcher
+	groups                                                       []*autoFields
+	localDirty                                                   bool
+	updateNames                                                  func()
+	updateLayout, updateRequests, refreshKeys, refreshAppearance func()
 }
 
 func (p *settingsPanel) selectPage(name string) { p.nav.selectValue(name) }
 func (p *settingsPanel) show(name string) {
+	p.flush()
+	if name == "Appearance" {
+		p.refreshAppearance()
+	}
 	if name == "API keys" {
 		p.refreshKeys()
 	}
@@ -148,7 +152,7 @@ func (a *focstApp) showSettingsWindow() {
 	w := fyne.CurrentApp().NewWindow("Settings")
 	w.SetIcon(appIcon())
 	a.currentSettingsWin = w
-	p := &settingsPanel{window: w, draft: a.config, pages: map[string]fyne.CanvasObject{}, content: container.NewStack()}
+	p := &settingsPanel{window: w, pages: map[string]fyne.CanvasObject{}, content: container.NewStack()}
 	a.panel = p
 	w.SetOnClosed(func() {
 		if a.serverBusy || a.extracting {
@@ -157,14 +161,23 @@ func (a *focstApp) showSettingsWindow() {
 		a.pendingInput = ""
 		a.currentSettingsWin = nil
 		a.panel = nil
+		if !a.closing {
+			a.window.RequestFocus()
+		}
 	})
 	p.pages["Translation"] = a.translationTab(p)
 	p.pages["Languages"] = a.languageTab(p)
 	p.pages["Advanced"] = a.advancedTab(p)
 	p.pages["Names"] = a.namesTab(p)
-	w.SetCloseIntercept(p.cancel)
+	closeSettings := func() { a.closeSettings(p) }
+	w.SetCloseIntercept(closeSettings)
+	w.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
+		if k.Name == fyne.KeyEscape && w.Canvas().Overlays().Top() == nil {
+			closeSettings()
+		}
+	})
 	p.pages["API keys"], p.refreshKeys = a.keyTab(w)
-	p.pages["Appearance"] = a.appearanceTab(w)
+	p.pages["Appearance"] = a.appearanceTab(p)
 	p.pages["About"] = buildAboutTab(w)
 	nav := &switcher{buttons: map[string]*widget.Button{}, box: container.NewVBox(), changed: p.show}
 	p.nav = nav
@@ -178,10 +191,6 @@ func (a *focstApp) showSettingsWindow() {
 		nav.buttons[name] = b
 		nav.box.Add(container.NewThemeOverride(b, activeStyle{theme.DefaultTheme()}))
 	}
-	nav.box.Add(layout.NewSpacer())
-	back := widget.NewButtonWithIcon("Main window", theme.NavigateBackIcon(), a.window.RequestFocus)
-	back.Importance = widget.LowImportance
-	nav.box.Add(back)
 	rail := container.NewBorder(nil, nil, inset(24, 16, 12, 12, nav.box), widget.NewSeparator())
 	w.SetContent(container.NewBorder(nil, nil, rail, nil, inset(22, 18, 26, 26, p.content)))
 	p.selectPage("Translation")
@@ -190,69 +199,56 @@ func (a *focstApp) showSettingsWindow() {
 	w.Show()
 }
 
-func (p *settingsPanel) cancel() {
-	if !p.namesDirty {
-		p.window.Close()
+func (a *focstApp) closeSettings(p *settingsPanel) {
+	if a.panel != p {
 		return
 	}
-	dialog.ShowConfirm("Discard edits", "Close settings and discard unsaved dictionary edits?", func(ok bool) {
+	valid := p.flush()
+	closeWindow := func() {
+		input := a.pendingInput
+		p.window.Close()
+		if input == "" || !valid || a.busy() {
+			return
+		}
+		if _, err := a.config.Selection.config(); err != nil {
+			return
+		}
+		route := a.routeLabel()
+		if !a.config.Selection.Local {
+			route = providerName(a.config.Selection.Cloud.Provider) + " · " + shorten(a.config.Selection.Cloud.Model, 22)
+		}
+		dialog.ShowConfirm("Start translation", shorten(filepath.Base(input), 30)+"\n"+route, func(ok bool) {
+			if ok {
+				a.startTranslation(input)
+			}
+		}, a.window)
+	}
+	var warnings []string
+	if !valid {
+		warnings = append(warnings, "Discard invalid settings and keep the last valid values?")
+	}
+	if p.namesDirty {
+		warnings = append(warnings, "Discard unsaved dictionary edits?")
+	}
+	if p.localDirty {
+		warnings = append(warnings, "Discard unsaved local profile edits?")
+	}
+	if a.extracting || a.serverBusy {
+		warnings = append(warnings, "Cancel the operation in progress?")
+	}
+	if len(warnings) == 0 {
+		closeWindow()
+		return
+	}
+	dialog.ShowConfirm("Close settings", strings.Join(warnings, "\n"), func(ok bool) {
 		if ok {
-			p.window.Close()
+			closeWindow()
 		}
 	}, p.window)
 }
 
-func (a *focstApp) actions(p *settingsPanel, extra fyne.CanvasObject) fyne.CanvasObject {
-	w := p.window
-	save := widget.NewButton("Apply", func() {
-		if a.serverBusy || a.extracting {
-			dialog.ShowInformation("Please wait", "Finish the current server or name operation first.", w)
-			return
-		}
-		if p.namesDirty {
-			p.selectPage("Names")
-			dialog.ShowInformation("Unsaved names", "Save your edits or use them for this session before applying settings.", w)
-			return
-		}
-		if err := p.applyAdvanced(); err != nil {
-			p.selectPage("Advanced")
-			dialog.ShowError(err, w)
-			return
-		}
-		if err := p.applyTranslation(); err != nil {
-			p.selectPage("Translation")
-			dialog.ShowError(err, w)
-			return
-		}
-		c := p.draft
-		c.NamesMapping, c.LastDict = a.config.NamesMapping, a.config.LastDict
-		c.NamesProvider, c.NamesModel, c.ExtractionMaxTokens = a.config.NamesProvider, a.config.NamesModel, a.config.ExtractionMaxTokens
-		if c.SourceLang != a.config.SourceLang || c.TargetLang != a.config.TargetLang {
-			c.NamesMapping = map[string]string{}
-			c.LastDict = emptyDictionaryName
-		}
-		a.config = c
-		a.saveConfig()
-		input := a.pendingInput
-		w.Close()
-		if input != "" {
-			route := a.routeLabel()
-			if !c.Selection.Local {
-				route = providerName(c.Selection.Cloud.Provider) + " · " + shorten(c.Selection.Cloud.Model, 22)
-			}
-			dialog.ShowConfirm("Start translation", shorten(filepath.Base(input), 30)+"\n"+route, func(ok bool) {
-				if ok {
-					a.startTranslation(input)
-				}
-			}, a.window)
-		}
-	})
-	save.Importance = widget.HighImportance
-	return container.NewBorder(nil, nil, extra, container.NewHBox(smallButton("Cancel", p.cancel), save))
-}
-
 func (a *focstApp) languageTab(p *settingsPanel) fyne.CanvasObject {
-	c := &p.draft
+	c := &a.config
 	var choices []string
 	ids := map[string]string{}
 	for _, l := range language.GetSupportedLanguages() {
@@ -271,25 +267,38 @@ func (a *focstApp) languageTab(p *settingsPanel) fyne.CanvasObject {
 		profile.SetText(fmt.Sprintf("%s   ·   %d characters per line   ·   %d characters per second", t.Name, t.DefaultCPL, t.DefaultCPS))
 		p.updateLayout()
 	}
-	swap := func() { c.SourceLang, c.TargetLang = c.TargetLang, c.SourceLang; refresh() }
+	changePair := func(source, target string) {
+		if c.SourceLang == source && c.TargetLang == target {
+			return
+		}
+		if p.namesDirty || a.extracting {
+			dialog.ShowInformation("Names", "Finish extraction and save or revert dictionary edits before changing languages.", p.window)
+			return
+		}
+		c.SourceLang, c.TargetLang = source, target
+		c.NamesMapping = map[string]string{}
+		c.LastDict = emptyDictionaryName
+		a.saveConfig()
+		refresh()
+		p.updateNames()
+	}
+	swap := func() { changePair(c.TargetLang, c.SourceLang) }
 	src = newSearchableSelect(p.window, "Source language", choices, func(s string) {
 		if ids[s] == c.TargetLang {
 			swap()
 			return
 		}
-		c.SourceLang = ids[s]
-		refresh()
+		changePair(ids[s], c.TargetLang)
 	})
 	dst = newSearchableSelect(p.window, "Target language", choices, func(s string) {
 		if ids[s] == c.SourceLang {
 			swap()
 			return
 		}
-		c.TargetLang = ids[s]
-		refresh()
+		changePair(c.SourceLang, ids[s])
 	})
 	refresh()
 	change := widget.NewButtonWithIcon("Swap languages", pageIcon("Swap"), swap)
 	body := stack(14, columns(labeled("Source", src), labeled("Target", dst)), container.NewCenter(change), widget.NewSeparator(), labeled("Target defaults", profile), caption("Line length guidance is optional in Translation. Timing correction follows the reading speed when postprocessing is enabled."))
-	return page("Languages", nil, container.NewVScroll(body), a.actions(p, nil))
+	return page("Languages", nil, container.NewVScroll(body), nil)
 }

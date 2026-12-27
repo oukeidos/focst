@@ -70,7 +70,7 @@ func number(label, text string, lo, hi int, optional bool) (int, error) {
 	return n, nil
 }
 
-func optionalField(n int) *widget.Entry {
+func optionalField(n int) *settingEntry {
 	e := field("")
 	if n != 0 {
 		e.SetText(strconv.Itoa(n))
@@ -80,11 +80,11 @@ func optionalField(n int) *widget.Entry {
 }
 
 func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
-	c := &p.draft
+	c := &a.config
 	target, context := field(strconv.Itoa(c.ChunkSize)), field(strconv.Itoa(c.ContextSize))
 	lo, hi := optionalField(c.MinCues), optionalField(c.MaxCues)
 	attempts, timeout := optionalField(c.Attempts), optionalField(c.TimeoutSeconds)
-	aware := widget.NewCheck("Sentence-aware", nil)
+	aware := check("Sentence-aware", nil)
 	aware.SetChecked(!c.FixedChunks)
 	hint := caption("")
 	readRange := func() (pipeline.Config, error) {
@@ -110,9 +110,11 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 	refresh := func(string) {
 		cfg, err := readRange()
 		if err != nil {
-			hint.SetText(err.Error())
+			hint.Importance = widget.DangerImportance
+			hint.SetText("Not saved · " + err.Error())
 			return
 		}
+		hint.Importance = widget.MediumImportance
 		if !aware.Checked {
 			hint.SetText(fmt.Sprintf("Fixed chunks of %d cues.", cfg.ChunkSize))
 			return
@@ -134,7 +136,11 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 	target.OnChanged, lo.OnChanged, hi.OnChanged = refresh, refresh, refresh
 	savedTimeout := timeout.Text
 	p.updateRequests = func() {
-		provider := p.cloudProvider()
+		// Hiding a timeout for an unsupported provider must not erase it.
+		changed := timeout.OnChanged
+		timeout.OnChanged = nil
+		defer func() { timeout.OnChanged = changed }()
+		provider := c.Selection.Cloud.Provider
 		if c.Selection.Local {
 			provider = pipeline.ProviderLocal
 		}
@@ -151,14 +157,10 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 		}
 	}
 	// Keep the user's unsubmitted timeout when visiting another page or provider.
-	timeout.OnChanged = func(s string) {
-		if !timeout.Disabled() {
-			savedTimeout = s
-		}
-	}
-	processing := func(label string, off, noRules bool) (*widget.Check, *widget.Check) {
-		rules := widget.NewCheck("Language rules", nil)
-		parent := widget.NewCheck(label, func(on bool) {
+	timeout.OnChanged = func(s string) { savedTimeout = s }
+	processing := func(label string, off, noRules bool) (*settingCheck, *settingCheck) {
+		rules := check("Language rules", nil)
+		parent := check(label, func(on bool) {
 			if on {
 				rules.Enable()
 			} else {
@@ -172,52 +174,90 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 	}
 	pre, preLang := processing("Preprocessing", c.NoPreprocess, c.NoLangPreprocess)
 	post, postLang := processing("Postprocessing", c.NoPostprocess, c.NoLangPostprocess)
-	p.applyAdvanced = func() error {
+	resetting := false
+	chunk := p.auto(func() error {
 		cfg, err := readRange()
 		if err != nil {
 			return err
 		}
-		ctx, err := number("Context cues", context.Text, 0, maxContextSizeGUI, false)
-		if err != nil {
-			return err
-		}
-		tries, err := number("Max attempts", attempts.Text, 1, math.MaxInt32, true)
-		if err != nil {
-			return err
-		}
-		sec := c.TimeoutSeconds
-		if c.Selection.Local || supportsTimeout(p.cloudProvider()) {
-			sec, err = number("Timeout", savedTimeout, 0, math.MaxInt32, true)
-			if err != nil {
-				return err
-			}
-		}
 		c.FixedChunks = !aware.Checked
-		c.ChunkSize, c.ContextSize = cfg.ChunkSize, ctx
+		c.ChunkSize = cfg.ChunkSize
 		if aware.Checked {
 			c.MinCues, c.MaxCues = cfg.MinChunkSize, cfg.MaxChunkSize
 		}
-		c.Attempts, c.TimeoutSeconds = tries, sec
+		if !resetting {
+			a.saveConfig()
+		}
+		return nil
+	}, target, lo, hi)
+	toggle := aware.OnChanged
+	aware.OnChanged = func(on bool) {
+		toggle(on)
+		if !resetting {
+			chunk.changed()
+		}
+	}
+	bindNumber := func(label string, e *settingEntry, dest *int, low, high int, optional bool) *autoFields {
+		return p.auto(func() error {
+			text := e.Text
+			if e == timeout {
+				text = savedTimeout
+			}
+			n, err := number(label, text, low, high, optional)
+			if err != nil {
+				return err
+			}
+			*dest = n
+			if !resetting {
+				a.saveConfig()
+			}
+			return nil
+		}, e)
+	}
+	ctx := bindNumber("Context cues", context, &c.ContextSize, 0, maxContextSizeGUI, false)
+	tries := bindNumber("Max attempts", attempts, &c.Attempts, 1, math.MaxInt32, true)
+	seconds := bindNumber("Timeout", timeout, &c.TimeoutSeconds, 0, math.MaxInt32, true)
+	saveProcessing := func() {
 		c.NoPreprocess, c.NoLangPreprocess = !pre.Checked, !preLang.Checked
 		c.NoPostprocess, c.NoLangPostprocess = !post.Checked, !postLang.Checked
-		return nil
+		if !resetting {
+			a.saveConfig()
+		}
+	}
+	for _, v := range []*settingCheck{pre, preLang, post, postLang} {
+		changed := v.OnChanged
+		v.OnChanged = func(on bool) {
+			if changed != nil {
+				changed(on)
+			}
+			if !resetting {
+				saveProcessing()
+			}
+		}
 	}
 	reset := smallButton("Reset defaults", func() {
+		resetting = true
 		target.SetText("100")
 		context.SetText("5")
-		for _, e := range []*widget.Entry{lo, hi, attempts, timeout} {
+		for _, e := range []*settingEntry{lo, hi, attempts, timeout} {
 			e.SetText("")
 		}
 		savedTimeout = ""
 		c.MinCues, c.MaxCues, c.TimeoutSeconds = 0, 0, 0
-		for _, v := range []*widget.Check{aware, pre, preLang, post, postLang} {
+		for _, v := range []*settingCheck{aware, pre, preLang, post, postLang} {
 			v.SetChecked(true)
 		}
+		saveProcessing()
+		for _, group := range []*autoFields{chunk, ctx, tries, seconds} {
+			group.changed()
+		}
+		resetting = false
+		a.saveConfig()
 	})
 	body := stack(6, container.NewBorder(nil, nil, bold("Chunking"), aware),
 		columns(labeled("Target cues per chunk", target), labeled("Context cues per side", context)),
-		columns(labeled("Minimum cues", lo), labeled("Maximum cues", hi)), hint, widget.NewSeparator(), bold("Translation requests"),
-		columns(labeled("Max attempts", attempts), labeled("Timeout · seconds", timeout)), widget.NewSeparator(), bold("Subtitle processing"),
+		columns(labeled("Minimum cues", lo), labeled("Maximum cues", hi)), hint, ctx.message, widget.NewSeparator(), bold("Translation requests"),
+		columns(labeled("Max attempts", attempts), labeled("Timeout · seconds", timeout)), tries.message, seconds.message, widget.NewSeparator(), bold("Subtitle processing"),
 		columns(stack(0, pre, inset(0, 0, 22, 0, preLang)), stack(0, post, inset(0, 0, 22, 0, postLang))))
-	return page("Advanced", nil, container.NewVScroll(body), a.actions(p, reset))
+	return page("Advanced", reset, container.NewVScroll(body), nil)
 }

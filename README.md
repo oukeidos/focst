@@ -131,11 +131,17 @@ Costs and rate limits are your responsibility; check your provider dashboard.
 
 ### Basic Translation Flow
 
+Settings save automatically. Selections and checkboxes take effect immediately.
+Press Enter or leave a number or model ID field to save a valid edit.
+Close Settings with **Esc** or the window close button to return to the main window.
+Invalid edits keep the last valid values. Local profile edits, dictionary changes
+and API key changes have their own save actions. Changes do not alter a running job.
+
 - Click the model name to choose a preset or saved local profile. Use the gear to open **Settings → Translation**.
 - For a cloud model, choose **Custom**, select the provider and type its **Model ID**. You can also edit the model field directly. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
-- Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. Click **Apply** to remember your selection. The most recent custom selection stays in the quick menu. Changes apply to the next job.
-- For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or choose **External server** and enter the server URL and model ID. See [Local server](#local-server).
-- Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. **Apply** saves Translation, Languages and Advanced together. Changing the language pair clears the active dictionary without deleting its file.
+- Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. The most recent custom selection stays in the quick menu. Changes apply to the next job.
+- For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or choose **External server** and enter the server URL and model ID. Choose **Save profile** to create or update a profile. Choosing a saved profile activates it immediately. See [Local server](#local-server).
+- Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. Changing the language pair clears the active dictionary without deleting its file.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
 - The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
 
@@ -166,7 +172,7 @@ Use **Stop & save** during translation. Once saved, choose **Resume** or drop th
 
 - Set the target chunk size (1–200 cues) and context on each side (0–20). Sentence-aware mode adjusts boundaries offline. Empty minimum and maximum fields use the target minus and plus 10, bounded to 1–200. Turn it off for fixed chunks.
 - Set the maximum attempts per translation request, including the first attempt. Leave it empty for the provider default. OpenRouter and Local support a timeout in seconds. Empty or zero disables the timeout.
-- Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab when you click **Apply**.
+- Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab immediately.
 
 ### Output and Overwrite Policy
 

@@ -46,7 +46,7 @@ func TestAppearanceControls(t *testing.T) {
 		}
 		t.Fatal("theme option not found", label)
 	}
-	scale := widgets[*widget.Select](tab)[0]
+	scale := widgets[*settingSelect](tab)[0]
 	modes(darkTheme)
 	scale.SetSelected("150%")
 	saved := loadAppearance(p)

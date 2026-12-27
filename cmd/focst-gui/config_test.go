@@ -5,7 +5,6 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
-	"fyne.io/fyne/v2/widget"
 
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -45,36 +44,34 @@ func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 		{"Google", "gemini", "gemini-experimental", modelDefault},
 		{"OpenAI", "openai", "custom-version", "low"},
 	} {
-		panel := &settingsPanel{draft: AppConfig{Selection: loadSelection(p), TargetLang: "ko"}}
-		s := &panel.draft.Selection
-		view, apply := cloudEditor(panel)
-		fields := widgets[*widget.Select](view)
+		panel := &settingsPanel{}
+		a := &focstApp{config: AppConfig{Selection: loadSelection(p), TargetLang: "ko"}}
+		s := &a.config.Selection
+		view := a.cloudEditor(panel)
+		fields := widgets[*settingSelect](view)
 		preset := fields[0]
 		preset.SetSelected("Custom")
 		fields[1].SetSelected(tc.provider)
-		model := widgets[*widget.Entry](view)[0]
+		model := widgets[*settingEntry](view)[0]
 		model.SetText(tc.id)
 		fields[2].SetSelected(tc.level)
-		if err := apply(); err != nil {
-			t.Fatal(err)
-		}
+		model.OnSubmitted(model.Text)
 		if s.Cloud.Provider != tc.service || s.Cloud.Model != tc.id || s.Cloud != s.Custom {
 			t.Fatal(s)
 		}
 		original := s.Cloud
 		preset.SetSelected("GPT-6 Luna")
-		if err := apply(); err != nil || s.Cloud.Model != "openai/gpt-6-luna" {
-			t.Fatal(s, err)
+		if s.Cloud.Model != "openai/gpt-6-luna" {
+			t.Fatal(s)
 		}
-		a := &focstApp{config: AppConfig{Selection: *s}}
-		a.saveConfig()
+
 		saved := loadSelection(p)
 		if saved.Custom != original || saved.Cloud != s.Cloud {
 			t.Fatal(saved)
 		}
 		preset.SetSelected("Custom")
-		if err := apply(); err != nil || s.Cloud != original {
-			t.Fatal(s, err)
+		if s.Cloud != original {
+			t.Fatal(s)
 		}
 	}
 }
