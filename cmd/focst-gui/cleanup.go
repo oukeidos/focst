@@ -2,10 +2,13 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/oukeidos/focst/internal/residue"
@@ -23,18 +26,25 @@ func (a *focstApp) cleanupSettings(p *settingsPanel, resetting *bool) (fyne.Canv
 	c := &a.config
 	mode := options([]string{cleanupOff, cleanupDetect, cleanupRepair}, c.CleanupMode)
 	scripts := options([]string{automaticScripts, customScripts}, automaticScripts)
-	spec := field("")
-	spec.SetPlaceHolder("e.g. Hiragana, Katakana, Han")
-	if c.CleanupScripts != "" && c.CleanupScripts != residue.AutoScripts {
-		scripts.SetSelected(customScripts)
-		spec.SetText(c.CleanupScripts)
+	current, _, err := residue.ParseScriptList(c.CleanupScripts)
+	if err != nil {
+		c.CleanupScripts = residue.AutoScripts
+	}
+	var selected []string
+	for _, script := range current {
+		selected = append(selected, script.Name)
 	}
 	save := check("Save cleanup report", nil)
 	save.SetChecked(c.SaveCleanupReport)
 	note := caption("")
-	custom := labeled("Unicode scripts · comma-separated", spec)
+	help := caption("")
+	chips := container.New(layout.NewRowWrapLayout())
+	add := widget.NewButtonWithIcon("Add writing systems", theme.ContentAddIcon(), nil)
+	add.Importance = widget.LowImportance
+	custom := stack(2, chips, container.NewHBox(add))
 	update := func() {
 		custom.Hide()
+		help.Hide()
 		if mode.Selected == cleanupOff {
 			scripts.Disable()
 			save.Disable()
@@ -43,8 +53,12 @@ func (a *focstApp) cleanupSettings(p *settingsPanel, resetting *bool) (fyne.Canv
 		}
 		scripts.Enable()
 		save.Enable()
-		if scripts.Selected == customScripts {
+		help.Show()
+		if len(selected) > 0 {
 			custom.Show()
+			help.SetText(scriptGuidance(selected))
+		} else {
+			help.SetText("Automatically check writing systems that are common in the source and rare in the translation.")
 		}
 		if mode.Selected == cleanupRepair {
 			note.SetText("Each match sends the cue and its neighbors to the selected model. Cloud requests may cost extra. Intentional text can also match.")
@@ -52,35 +66,62 @@ func (a *focstApp) cleanupSettings(p *settingsPanel, resetting *bool) (fyne.Canv
 			note.SetText("Check for untranslated text offline. Review matches after translation. No extra model requests.")
 		}
 	}
-	group := p.auto(func() error {
-		value := residue.AutoScripts
-		if scripts.Selected == customScripts {
-			value = strings.TrimSpace(spec.Text)
-			if _, _, err := residue.ParseScriptList(value); err != nil {
-				if mode.Selected != cleanupOff {
-					return err
-				}
-				value = residue.AutoScripts
-			}
+	persist := func() {
+		c.CleanupMode, c.SaveCleanupReport = mode.Selected, save.Checked
+		c.CleanupScripts = residue.AutoScripts
+		if len(selected) > 0 {
+			c.CleanupScripts = strings.Join(selected, ", ")
 		}
-		c.CleanupMode, c.CleanupScripts, c.SaveCleanupReport = mode.Selected, value, save.Checked
 		if !*resetting {
 			a.saveConfig()
 		}
-		return nil
-	}, spec)
-	change := func(string) { update(); group.changed() }
-	mode.OnChanged, scripts.OnChanged = change, change
-	save.OnChanged = func(bool) { group.changed() }
-	update()
+	}
+	var setSelection func([]string)
+	render := func() {
+		// Reflect the saved choice without reopening the picker.
+		scripts.Selected = automaticScripts
+		if len(selected) > 0 {
+			scripts.Selected = customScripts
+		}
+		scripts.Refresh()
+		var buttons []fyne.CanvasObject
+		for i, name := range selected {
+			chip := widget.NewButton(scriptLabel(name)+"  ×", func() {
+				setSelection(slices.Delete(slices.Clone(selected), i, i+1))
+			})
+			buttons = append(buttons, chip)
+		}
+		chips.Objects = buttons
+		chips.Refresh()
+		update()
+	}
+	setSelection = func(names []string) {
+		selected = names
+		render()
+		persist()
+	}
+	add.OnTapped = func() {
+		chooseScripts(p.window, selected, setSelection)
+	}
+	scripts.OnChanged = func(choice string) {
+		if choice == customScripts {
+			if len(selected) == 0 {
+				scripts.Selected = automaticScripts
+			}
+			add.OnTapped()
+			return
+		}
+		setSelection(nil)
+	}
+	mode.OnChanged = func(string) { update(); persist() }
+	save.OnChanged = func(bool) { persist() }
+	render()
 	reset := func() {
 		mode.SetSelected(cleanupDetect)
-		scripts.SetSelected(automaticScripts)
-		spec.SetText("")
+		setSelection(nil)
 		save.SetChecked(false)
-		group.changed()
 	}
-	return stack(4, bold("Source text cleanup"), columns(labeled("After translation", mode), labeled("Writing systems", scripts)), custom, group.message, note, save), reset
+	return stack(4, bold("Source text cleanup"), columns(labeled("After translation", mode), labeled("Writing systems", scripts)), custom, help, note, save), reset
 }
 
 // Render plain text from this job, independent of whether a file was saved.

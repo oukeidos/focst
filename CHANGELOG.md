@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Replaced the GUI's custom writing system text field with a searchable multi-select picker. Search by name or paste text, preview example characters and remove individual selections. Existing settings and CLI syntax still work.
+
 - Added offline source text checks by default and optional cleanup across all four translation modes in the GUI and CLI. Cleanup preserves dialogue lines and reports matches, fixes, remaining cues, time and cost.
 
 - Unified local and cloud preset creation, automatic saving, duplication, renaming and deletion. The GUI shows when llama.cpp needs a restart, and the CLI accepts `--local-preset` alongside `--local-profile`.

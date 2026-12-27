@@ -1,8 +1,16 @@
 package main
 
 import (
-	"github.com/oukeidos/focst/internal/pipeline"
+	"slices"
+	"strings"
 	"testing"
+	"unicode"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/residue"
 )
 
 func TestCleanupSettingsAndReport(t *testing.T) {
@@ -21,15 +29,52 @@ func TestCleanupSettingsAndReport(t *testing.T) {
 	mode, scripts := choices[0], choices[1]
 	mode.SetSelected(cleanupRepair)
 	scripts.SetSelected(customScripts)
-	fields := widgets[*settingEntry](p.content)
-	spec := fields[len(fields)-1]
-	spec.SetText("xyz")
-	if p.flush() {
-		t.Fatal("accepted invalid writing system")
+	picker := func() fyne.CanvasObject {
+		t.Helper()
+		popup, ok := p.window.Canvas().Overlays().Top().(*widget.PopUp)
+		if !ok {
+			t.Fatal("missing writing systems picker")
+		}
+		return popup.Content
 	}
-	spec.SetText("Hiragana, Han")
-	if !p.flush() {
-		t.Fatal("valid script not accepted")
+	press(t, picker(), "Done")
+	if !p.flush() || scripts.Selected != automaticScripts || a.config.CleanupScripts != residue.AutoScripts {
+		t.Fatal("empty picker changed automatic settings")
+	}
+	scripts.SetSelected(customScripts)
+	search := widgets[*widget.Entry](picker())[0]
+	list := widgets[*widget.List](picker())[0]
+	if list.Length() != len(residue.SupportedScripts())+1 {
+		t.Fatal("expected header and full script list")
+	}
+	list.ScrollToBottom()
+	search.SetText("123")
+	if list.Length() != 0 {
+		t.Fatal("expected no results for numbers")
+	}
+	search.SetText("hira")
+	list.Select(0)
+	if app.Preferences().String("CleanupScripts") != "Hiragana" {
+		t.Fatal("selection did not save immediately")
+	}
+	search.SetText("東京タワー")
+	if list.Length() != 2 {
+		t.Fatalf("unexpected number of results: %d", list.Length())
+	}
+	list.Select(0)
+	list.Select(1)
+	press(t, picker(), "Done")
+	if scripts.Selected != customScripts || a.config.CleanupScripts != "Hiragana, Han, Katakana" {
+		t.Fatal(a.config.CleanupScripts)
+	}
+	press(t, p.content, "Katakana  ×")
+	press(t, p.content, "Add writing systems")
+	list = widgets[*widget.List](picker())[0]
+	list.Select(1)
+	list.Select(1)
+	press(t, picker(), "Done")
+	if a.config.CleanupScripts != "Hiragana, Han" {
+		t.Fatal("empty selection lost previous settings")
 	}
 	checks := widgets[*settingCheck](p.content)
 	checks[len(checks)-1].SetChecked(true)
@@ -61,5 +106,54 @@ func TestCleanupSettingsAndReport(t *testing.T) {
 	a.display(StateIdle)
 	if a.home.report.Visible() {
 		t.Fatal("old cleanup still visible")
+	}
+}
+
+func TestWritingSystemSearchAndExamples(t *testing.T) {
+	catalog, _, err := residue.ParseScriptList(strings.Join(residue.SupportedScripts(), ","))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range catalog {
+		sample := scriptSample(s.Name)
+		if sample == "" {
+			t.Errorf("no sample for %s", s.Name)
+		}
+		for _, r := range sample {
+			if r != ' ' && r != '◌' && !unicode.Is(s.Table, r) {
+				t.Errorf("%s sample includes %U", s.Name, r)
+			}
+		}
+	}
+	for query, want := range map[string][]string{
+		" HIRA ": {"Hiragana"}, "old-italic": {"Old_Italic"},
+		"リエ": {"Katakana"}, "ﾘｴ": {"Katakana"}, "丸": {"Han"},
+		"こんにちは": {"Hiragana"}, "東京タワー": {"Han", "Katakana"},
+		"Привет": {"Cyrillic"}, "가나다": {"Hangul"}, "123": nil, "⠁": {"Braille"},
+	} {
+		if got := matchingScripts(query, catalog); !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", query, got, want)
+		}
+	}
+}
+
+func TestWritingSystemChipsFromPreferences(t *testing.T) {
+	app := guiFixture(t)
+	app.Preferences().SetString("CleanupScripts", "old-italic, hAN, Han")
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	p := a.panel
+	p.selectPage("Advanced")
+	scripts := widgets[*settingSelect](p.content)[1]
+	if scripts.Selected != customScripts {
+		t.Fatal("saved custom scripts missing")
+	}
+	press(t, p.content, "Old Italic  ×")
+	if a.config.CleanupScripts != "Han" {
+		t.Fatal("wrong chip removed")
+	}
+	press(t, p.content, "Han  ×")
+	if scripts.Selected != automaticScripts || app.Preferences().String("CleanupScripts") != "auto" {
+		t.Fatal("last chip did not restore automatic selection")
 	}
 }

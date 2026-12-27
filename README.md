@@ -177,7 +177,9 @@ Use **Stop & save** during translation. Once saved, choose **Resume** or drop th
 - Set the target chunk size (1–200 cues) and context on each side (0–20). Sentence-aware mode adjusts boundaries offline. Empty minimum and maximum fields use the target minus and plus 10, bounded to 1–200. Turn it off for fixed chunks.
 - **Max attempts per chunk** includes the first request. Leave it empty for 3 attempts or enter 1 to disable retries. **Request timeout** applies to each attempt in all four modes. Enter seconds or leave it empty (or zero) for no time limit.
 - Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab immediately.
-- **Source text cleanup** defaults to **Detect only** with **Automatic** writing systems. Select **Custom…** for a comma-separated list of Unicode scripts such as `Hiragana, Katakana, Han`. **Off** skips the check.
+- **Source text cleanup** defaults to **Detect only** with **Automatic** writing systems. **Off** skips the check.
+- Choose **Custom…** to search by writing system name or paste characters from a subtitle. For example, `東京タワー` finds Han and Katakana. Check one or more rows to save immediately. **Done** closes the picker. An empty selection keeps the setting you had when you opened it.
+- Use **Add writing systems** to edit the list or **×** to remove one selection. Removing the last one returns to **Automatic**. Shared writing systems such as Han may also match text you want to keep.
 - **Detect and repair** sends one extra request per matching cue to the selected translation model. Each request includes neighboring cues. The local route uses the selected local server. Cloud requests can incur charges.
 - Click the cleanup counts on the completion screen to review changes. **Save cleanup report** also writes a Markdown report beside the subtitle with a `.cleanup.md` suffix. Reports contain source and translated text. Job details include cleanup time, token usage and cost within the run totals.
 
