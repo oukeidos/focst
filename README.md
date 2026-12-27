@@ -1,8 +1,8 @@
 # FoCST: Format Constrained Subtitle Translator 
 
 FoCST translates subtitles in a desktop GUI or from the command line.
-The GUI uses Gemini. The CLI defaults to OpenRouter and also supports direct
-Google Gemini and OpenAI connections and a local llama.cpp server.
+Both default to OpenRouter on a fresh installation. You can also use Google
+Gemini, OpenAI directly, or a local llama.cpp server.
 All modes preserve segment IDs, share subtitle processing and support retrying failed chunks.
 
 New users: read Disclaimer, then Quick Start (GUI), then Setup, then Using the GUI.
@@ -19,12 +19,12 @@ New users: read Disclaimer, then Quick Start (GUI), then Setup, then Using the G
 ## Quick Start (GUI first)
 
 1. Download and install the latest build from GitHub Releases.
-2. Launch the GUI and set your Gemini API key (Keychain is recommended).
+2. Open **Settings → Translation** to choose a provider and model. Cloud jobs ask for a key when needed. Local jobs need a configured server or GGUF profile.
 3. Drag and drop a subtitle file onto the window (or click the + icon) and check the output file.
 
 Notes:
 - If you save the key to the OS keychain, it is stored on this computer. Use caution on shared machines.
-- Default translation is Japanese -> Korean. Change it in the Settings window (three-dot button).
+- Default translation is Japanese -> Korean. Change it in the Settings window (gear icon).
 
 ## Installation
 
@@ -76,8 +76,11 @@ cues and up to two lines with natural breaks or speaker changes. FoCST keeps
 the model's line breaks, including any extra lines. Local translation also
 checks the copied source text against the input, including line breaks.
 
-The GUI uses its own settings and always translates with Gemini, even when
-the CLI default is Local. Name extraction is a separate web search. It uses
+The GUI and CLI remember their own selections. They share local profiles and
+OS keychain entries for each provider. Existing GUI users keep their saved
+Google model and compatible thinking level.
+
+Name extraction is a separate web search. It uses
 OpenAI (`gpt-6.2-sol`) in the GUI and by default in the CLI. The CLI also supports
 `names --service openrouter`, which defaults to `openai/gpt-6.2-sol`. Override
 the OpenRouter search model with `--model` or save it with
@@ -86,15 +89,9 @@ translation model unchanged. Applying an existing `--names` file requires no sea
 
 ### GUI Setup (Recommended for beginners)
 
-- Open the GUI and enter your Gemini API key on the key screen.
-- Choose either:
-  - Save: stores the key in the OS keychain.
-  - Once: keeps the key only for the current session.
-- If you use the Dictionary/Names feature, save an OpenAI key in the Settings window (Keys tab).
-
-Notes:
-- The GUI does not read environment variables.
-- Keychain storage writes to the local system; use caution on shared computers.
+- Choose **Settings → API keys** to save credentials in the OS keychain. You can also enter a key at the start of a cloud job. Leave **Save in keychain** unchecked to keep it in memory for that provider until the app closes.
+- GUI translation does not read API keys from the environment. An unavailable model or missing credential never triggers a switch to a different service.
+- Automatic name extraction needs an OpenAI key. Applying a saved dictionary works offline.
 
 ### CLI Setup (Advanced / Automation)
 
@@ -132,34 +129,30 @@ Costs and rate limits are your responsibility; check your provider dashboard.
 
 ### Basic Translation Flow
 
-- Set the Gemini API key.
-- Drop a subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass) or click the + icon.
-- If you drop multiple files at once, only the first is processed; drops are ignored while a job is running.
-- Check the status: success, partial success, or failure.
-- Default language is Japanese -> Korean; change Source/Target in the Settings window (three-dot button).
+- Click the model name to choose a preset or saved local profile. Use the gear to open **Settings → Translation**.
+- For a cloud model, choose **Custom**, select the provider and type its **Model ID**. You can also edit the model field directly. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
+- Set concurrency, output budget and optional character limit guidance here. Click **Apply** to remember your selection. The most recent custom selection stays in the quick menu. Changes apply to the next job.
+- For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or turn off automatic startup and enter the server URL and model ID. See [Local server](#local-server).
+- Click the language pair to change the source and target. The default is Japanese → Korean.
+- Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
+- The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
 
-If you save the key to the OS keychain, it is stored on this computer. Use caution on shared machines.
+### Stop and resume
 
-### Repair (Retry Failed Chunks)
-
-- If a run partially fails, a JSON recovery log is created.
-- Drop the JSON file to retry only the failed chunks.
-- This is a recovery feature; results depend on model stability and may still fail.
+Use **Stop & save** during translation. Once saved, choose **Resume** or drop the recovery JSON to review the original provider, model and remaining chunks. Closing the main window also requests cancellation and waits for cleanup. Canceling before translation starts, a crash or a power loss may leave no recovery file.
 
 ### Dictionary (Name Mapping)
 
 - Optional feature to improve name consistency.
 - Create, load, overwrite, or delete dictionaries in the GUI.
 - The GUI asks for confirmation before overwriting a dictionary file.
-- Name extraction uses the OpenAI key saved in the Keys tab.
+- Name extraction uses the OpenAI key in the API keys tab.
 - Dictionaries are stored in `~/.focst/names/`.
 - On Windows, uninstalling FoCST does not delete these dictionary files.
 
 ### Advanced Tab
 
-You can adjust:
-- Chunk size, context size, and concurrency
-- Request a character limit per line (optional prompt guidance, off by default)
+- Chunk size and number of context cues
 - Preprocess and postprocess toggles (full or language-specific)
 - Max output tokens for name extraction
 
@@ -208,14 +201,26 @@ The same precedence applies to `--model`. An invalid mode or a failed request
 never switches services. CLI preferences live in `focst/cli.json` under the
 OS user configuration directory. Run `focst config set --help` for available keys.
 
-The GUI lists `gemini-4-hydrogen` (default), `gemini-4-neon` and
-`gemini-4-carbon`. Saved GUI selections outside this list reset to Hydrogen. The CLI accepts
-any Gemini model ID via `--model` or `focst config set model MODEL_ID --mode gemini`.
-It reports token usage without a cost estimate for models outside this list.
+### Translation presets and custom models
+
+| CLI shortcut | Model | Default service | Reasoning | Concurrent requests | Output tokens |
+| --- | --- | --- | --- | ---: | ---: |
+| `--preset sol` | GPT-6.2 Sol | OpenRouter | high | 7 | 32,768 |
+| `--preset luna` | GPT-6 Luna | OpenRouter | high | 7 | 32,768 |
+| `--preset helium` | Gemini Helium | Google | high | 7 | 32,768 |
+
+Explicit options override preset values. Presets override saved mode and model
+preferences for the invocation. Use `--model` to supply any supported ID
+or `focst config set model MODEL_ID --mode MODE` to save it for that mode.
+
+```bash
+focst translate input.srt out.srt --preset luna --mode openai
+focst input.srt out.srt --mode openrouter --model deepseek/deepseek-v4.1-flash-1214 --reasoning-effort none
+```
 
 ### Gemini thinking level
 
-Choose **Models → Thinking Level** in the GUI or use `--thinking-level` in the CLI.
+Choose **Translation → Cloud → Google → Reasoning** in the GUI or use `--thinking-level` in the CLI.
 FoCST omits temperature and uses the model's default thinking level unless you
 select one. The GUI lists the [levels supported by the selected model](https://aistudio.google.com/docs/thinking).
 For example, `gemini-helium` accepts `minimal`, `low`, `medium`, `high` and `xhigh`.
@@ -231,18 +236,36 @@ Repair reuses the original session's level unless you override it on the command
 
 ### Local server
 
-The default endpoint is `http://127.0.0.1:9931/v1`. Use `--model` to match
-the alias exposed by the server. Choose a trusted endpoint because it receives
-subtitle text. Local translation, glossary extraction and residue repair use that
-endpoint without looking up cloud credentials. To have FoCST start the server
-for one run, specify the executable and GGUF paths.
+Local mode starts llama.cpp by default. Select a GGUF file and a server
+executable, or put `llama-server` on PATH. The default address is
+`http://127.0.0.1:9931/v1`. Use `--llama-server-mode external` or specify
+`--llama-base-url` to connect to an existing trusted server. Match its
+alias with `--model`. The server receives subtitle text and dictionary
+entries. Local translation uses no cloud credentials.
 
 ```bash
-focst input.srt output.srt --mode local --llama-server-mode start \
-  --llama-server-bin /path/to/llama-server --model-path /path/to/model.gguf \
-  --model my-model-alias --ctx-size 16384 --parallel 1
+focst input.srt output.srt --mode local --model-path /path/to/model.gguf --model my-model-alias
+focst input.srt output.srt --local-profile "My saved profile"
+focst input.srt output.srt --local-profile gemma-31b \
+  --model-path /path/to/model.gguf --mtp-path /path/to/mtp.gguf
 ```
 
+The GUI can save and duplicate profiles in `focst/local-profiles.json` under
+the OS user configuration directory. The CLI reads these with `--local-profile`.
+Treat profiles as trusted local settings. They can run executables and contain
+plain-text arguments. Keep secrets out of those arguments.
+
+A new managed profile uses a 16,384-token context, 8,192 output tokens and one
+slot. The optional Gemma 4 31B template (`gemma-31b` in the CLI) uses a 10,240
+context, 7,040 output tokens, Q8_0 KV caches, MTP, Flash Attention and reasoning
+off. Supply both compatible GGUF files. This template requires all layers of
+both models on the GPU. If llama.cpp reports partial offload or omits layer
+counts, FoCST stops before translating. Its verbose server log can contain
+subtitle text. Leave enough room in each slot for the prompt and output.
+
+The GUI normally stops the managed server after a job. Use **Keep loaded until
+FoCST closes** for reuse, or **Start server** to keep it running until stopped,
+replaced by a different launch configuration, or the app closes. In the CLI,
 FoCST stops the process it started unless you specify `--keep-llama-server`.
 An externally managed server stays running. For a different port, use
 `--llama-base-url http://127.0.0.1:8080/v1` with an existing server or
@@ -299,8 +322,8 @@ For full options, run `focst --help` or `focst <command> --help`.
   - `basename_recovery_<UUID>.json`
 - `focst repair <session_log.json>` retries only failed chunks.
 - Keep relative paths to the input, output, dictionary and glossary intact. If a generated glossary was unsaved, a temporary `*.glossary.json` beside the log is needed for repair and is removed on success.
-- The CLI restores the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
-- This release uses v8 logs. Resume v4–v7 jobs with the version that created them or start a fresh translation. FoCST leaves unsupported logs untouched. The GUI accepts Gemini jobs only.
+- Both front ends restore the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
+- This release uses v8 logs. Resume v4–v7 jobs with the version that created them or start a fresh translation. FoCST leaves unsupported logs untouched. The GUI and CLI accept v8 logs from all four modes. If a GUI job used an in-memory name mapping, select the same dictionary in the GUI or use `focst repair SESSION.json --names DICTIONARY.json`.
 - Logs are written with restrictive permissions (0600). See [Security and Privacy](#security-and-privacy).
 
 ## Supported Formats and Language Behavior
@@ -317,7 +340,7 @@ Language behavior:
 
 ## Security and Privacy
 
-- Keys can be stored in the OS keychain or kept only in memory (GUI "ONCE").
+- Keys can be stored in the OS keychain or kept only in memory (GUI session).
 - Process API keys require explicit opt-in. OpenRouter also supports selecting a private key file.
 - Logs and recovery files are written with restricted permissions (0600).
 - Dictionary files are written with restricted permissions and saved under `~/.focst/names/` (0700 directory).
@@ -328,7 +351,7 @@ Language behavior:
 
 - API usage is billed by the providers (Gemini/OpenAI/OpenRouter).
 - Rate limits and quotas are enforced by providers and may cause retries or failures.
-- FoCST estimates costs for listed Gemini models and OpenAI name searches. Direct OpenAI translation reports tokens. OpenRouter costs reflect reported amounts, which can be incomplete or unavailable. Local translation has no cloud API charge.
+- FoCST estimates costs for listed Gemini models and OpenAI name searches. For direct OpenAI translation the CLI reports tokens, and the GUI estimates cost when pricing is available. OpenRouter costs reflect reported amounts, which can be incomplete or unavailable. Local translation has no cloud API charge.
 
 ## Troubleshooting / FAQ
 

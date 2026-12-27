@@ -252,6 +252,7 @@ const (
 	StateInProgress
 	StateCompleted
 	StateCanceled
+	StateFailed
 )
 
 var defaultQPS = 3
@@ -525,6 +526,9 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 					} else {
 						logger.Error("Chunk failed without retry", errorAttrs...)
 					}
+					if onProgress != nil && runCtx.Err() == nil {
+						onProgress(TranslationProgress{State: StateFailed, ChunkIndex: i, TotalChunks: len(chunks), Attempt: attemptsUsed, Error: err})
+					}
 					setFatalErr(err)
 				}
 			}
@@ -555,7 +559,7 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 // TranslateSRT translates a slice of SRT segments with retries and concurrency.
 func (t *Translator) TranslateSRT(ctx context.Context, segments []srt.Segment, onProgress func(TranslationProgress)) ([]srt.Segment, []int, error) {
 	chunks, translatedChunks, failedMarks, err := t.translateEngine(ctx, segments, nil, onProgress)
-	if err != nil {
+	if err != nil && len(chunks) == 0 {
 		return nil, nil, err
 	}
 	for i, tc := range translatedChunks {
@@ -576,13 +580,13 @@ func (t *Translator) TranslateSRT(ctx context.Context, segments []srt.Segment, o
 		allTranslated = append(allTranslated, tc...)
 	}
 
-	return allTranslated, failedChunkIndices, nil
+	return allTranslated, failedChunkIndices, err
 }
 
 // TranslateChunks translates a list of specific chunks concurrently.
 func (t *Translator) TranslateChunks(ctx context.Context, segments []srt.Segment, chunkIndices []int, onProgress func(TranslationProgress)) ([]srt.Segment, []int, error) {
 	chunks, translatedChunks, failedMarks, err := t.translateEngine(ctx, segments, chunkIndices, onProgress)
-	if err != nil {
+	if err != nil && len(chunks) == 0 {
 		return nil, nil, err
 	}
 
@@ -605,7 +609,7 @@ func (t *Translator) TranslateChunks(ctx context.Context, segments []srt.Segment
 			failedChunkIndices = append(failedChunkIndices, i)
 		}
 	}
-	return translatedSegments, failedChunkIndices, nil
+	return translatedSegments, failedChunkIndices, err
 }
 
 func (t *Translator) planChunks(segments []srt.Segment) ([]chunker.Chunk, chunker.ChunkPlan, error) {

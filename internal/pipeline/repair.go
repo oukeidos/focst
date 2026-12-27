@@ -39,6 +39,9 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	if err != nil {
 		return RepairResult{}, fmt.Errorf("failed to load recovery log: %w", err)
 	}
+	if cfg.RecoveryHash != ([32]byte{}) && origHash != cfg.RecoveryHash {
+		return RepairResult{}, fmt.Errorf("recovery log changed after selection")
+	}
 	if err := logFile.Validate(); err != nil {
 		return RepairResult{}, fmt.Errorf("invalid recovery log: %w", err)
 	}
@@ -102,18 +105,11 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	cfg.ChunkSize, cfg.ContextSize, cfg.Concurrency = runtimeLog.ChunkSize, runtimeLog.ContextSize, runtimeLog.Concurrency
 	cfg.MaxTokens = runtimeLog.MaxTokens
 	cfg.PromptCPL = runtimeLog.PromptCPL
+	if l := cfg.LlamaServer; cfg.Provider == ProviderLocal && l.Mode == "start" && l.Parallel > 0 && l.CtxSize > 0 && (cfg.MaxTokens >= l.CtxSize/l.Parallel || cfg.Concurrency > l.Parallel) {
+		return RepairResult{}, fmt.Errorf("local context or slot count is too small for the original request settings")
+	}
 	if err := cfg.validateModel(); err != nil {
 		return RepairResult{}, fmt.Errorf("invalid recovery model settings: %w", err)
-	}
-	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
-	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
-	tr, _, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
-	if err != nil {
-		return RepairResult{}, err
-	}
-	defer closeClient()
-	if runtimeLog.ChunkPlan != nil {
-		tr.SetChunkPlan(*runtimeLog.ChunkPlan)
 	}
 	var glossaryMapping map[string]string
 	if runtimeLog.GlossaryPath != "" {
@@ -133,11 +129,29 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 	}
 	var nameMapping map[string]string
 	if runtimeLog.NamesPath != "" {
-		nameMapping, err := names.LoadMappingFile(runtimeLog.NamesPath, runtimeLog.SourceLang, runtimeLog.TargetLang)
+		nameMapping, err = names.LoadMappingFile(runtimeLog.NamesPath, runtimeLog.SourceLang, runtimeLog.TargetLang)
 		if err != nil {
 			return RepairResult{}, fmt.Errorf("failed to load names mapping: %w", err)
 		}
 		logger.Info("Loaded character name mapping", "count", len(nameMapping), "path", runtimeLog.NamesPath)
+	}
+	if logFile.NamesID != "" {
+		if runtimeLog.NamesPath == "" {
+			nameMapping = cfg.NamesMapping
+		}
+		if logFile.NamesID != mappingID(nameMapping) {
+			return RepairResult{}, fmt.Errorf("character dictionary changed, select the original mapping before resuming")
+		}
+	}
+	srcLang, _ := language.GetLanguage(runtimeLog.SourceLang)
+	tgtLang, _ := language.GetLanguage(runtimeLog.TargetLang)
+	tr, _, closeClient, err := openTranslator(ctx, cfg, srcLang, tgtLang)
+	if err != nil {
+		return RepairResult{}, err
+	}
+	defer closeClient()
+	if runtimeLog.ChunkPlan != nil {
+		tr.SetChunkPlan(*runtimeLog.ChunkPlan)
 	}
 	finalMapping := mergeMappings(glossaryMapping, nameMapping)
 	if len(finalMapping) > 0 {
@@ -146,8 +160,9 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 
 	// 3. Repair
 	logger.Info("Starting repair", "model", runtimeLog.Model, "failed_chunks", len(runtimeLog.FailedChunks))
-	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, resolvedOutputPath, cfg.ForceRepair, cfg.OnProgress)
-	if err != nil && (ctx.Err() == nil || len(translated) == 0) {
+	tracker := trackChunks(cfg.OnProgress)
+	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, resolvedOutputPath, cfg.ForceRepair, tracker.observe)
+	if err != nil && len(translated) == 0 {
 		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair failed: %w", err)
 	}
 
@@ -212,6 +227,7 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 			logFile.StatusReason = ""
 		}
 		logFile.FailedChunks = newFailed
+		tracker.record(logFile, ctx.Err() != nil)
 		logFile.Status = status
 		if err := recovery.UpdateSessionLog(cfg.LogPath, logFile, origHash); err != nil {
 			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("failed to update recovery log: %w", err)
@@ -221,6 +237,9 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 		if ctx.Err() != nil {
 			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, ctx.Err()
 		}
+		if err != nil {
+			return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair failed: %w", err)
+		}
 		return RepairResult{Model: runtimeLog.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair finished with %d failed chunks", len(newFailed))
 	}
 
@@ -228,6 +247,14 @@ func RunRepair(ctx context.Context, cfg Config) (RepairResult, error) {
 }
 
 func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error) {
+	if cfg.Provider == ProviderLocal && log.RequestSettings != nil && !cfg.RepairOverrides["model"] {
+		if previous := log.RequestSettings.LocalSettings; previous != "" && previous != localSummary(cfg) {
+			return cfg, fmt.Errorf("select the original local settings before resuming (%s)", previous)
+		}
+		if cfg.LlamaServer.Profile != "" && cfg.Model != log.Model {
+			return cfg, fmt.Errorf("select a local profile for %s before resuming", log.Model)
+		}
+	}
 	if !cfg.RepairOverrides["model"] {
 		cfg.Model = log.Model
 	}

@@ -466,3 +466,39 @@ func TestDirectOpenAITranslationAndRepair(t *testing.T) {
 		t.Fatal(err, string(data), calls.Load())
 	}
 }
+
+func TestTranslationPresetAndCustomSelection(t *testing.T) {
+	isolateCLI(t)
+	mustCLI(t, "config", "set", "mode", "local")
+	mustCLI(t, "config", "set", "reasoning-effort", "low", "--mode", "openai")
+	for _, tc := range []struct{ args, provider, model, level string }{
+		{"--preset sol", "openrouter", "openai/gpt-6.2-sol", "high"},
+		{"--preset luna --mode openai", "openai", "gpt-6-luna", "high"},
+		{"--preset helium --thinking-level medium", "gemini", "gemini-helium", "medium"},
+		{"--preset sol --reasoning-effort=", "openrouter", "openai/gpt-6.2-sol", ""},
+		{"--mode openai --model custom", "openai", "custom", "low"},
+		{"--mode openrouter --model vendor/custom", "openrouter", "vendor/custom", ""},
+		{"--mode gemini --model custom", "gemini", "custom", ""},
+		{"--preset helium --mode openai", "", "", ""},
+		{"--mode local --model custom", "local", "custom", ""},
+		{"--mode local --model myserver --llama-base-url http://127.0.0.1:8123/v1", "local", "myserver", ""},
+	} {
+		cmd := newRootCmd()
+		var o translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &o)
+		if err := cmd.ParseFlags(strings.Fields(tc.args)); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := modeSettings(cmd, &o.modeOptions, "")
+		if tc.provider == "" && err != nil {
+			continue
+		}
+		if err != nil || cfg.Provider != tc.provider || cfg.Model != tc.model || cfg.ReasoningEffort+cfg.GeminiThinkingLevel != tc.level {
+			t.Errorf("%s: %+v %v", tc.args, cfg, err)
+		}
+		if cfg.Provider == "local" && (cfg.LlamaServer.Mode == "external") != strings.Contains(tc.args, "--llama-base-url") {
+			t.Fatal(cfg.LlamaServer)
+		}
+	}
+}

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"fyne.io/fyne/v2"
 
+	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
@@ -13,18 +17,16 @@ import (
 )
 
 type AppConfig struct {
-	SourceLang    string
-	TargetLang    string
-	Model         string
-	ThinkingLevel string
-	LastDict      string
-	NamesMapping  map[string]string
+	SourceLang   string
+	TargetLang   string
+	Selection    selection
+	LastDict     string
+	NamesMapping map[string]string
 
 	// Advanced Settings
-	ChunkSize           int
-	ContextSize         int
-	Concurrency         int
-	PromptCPL           bool
+	ChunkSize   int
+	ContextSize int
+
 	NoPreprocess        bool
 	NoPostprocess       bool
 	NoLangPreprocess    bool
@@ -36,25 +38,14 @@ const (
 	maxChunkSizeGUI     = 200
 	maxContextSizeGUI   = 20
 	maxExtractionTokens = 128000
-	defaultGUIModel     = metadata.DefaultGeminiModel
 )
 
 func (a *focstApp) loadConfig() {
-	p := a.window.Canvas().Scale() // Just to get app instance
-	_ = p                          // dummy
 	prefs := fyne.CurrentApp().Preferences()
 
 	a.config.SourceLang = prefs.StringWithFallback("SourceLang", "ja")
 	a.config.TargetLang = prefs.StringWithFallback("TargetLang", "ko")
-	savedModel := prefs.StringWithFallback("Model", defaultGUIModel)
-	a.config.Model = normalizeGeminiModel(savedModel)
-	a.config.ThinkingLevel = prefs.String("ThinkingLevel")
-	if metadata.ValidateGeminiThinkingLevel(a.config.Model, a.config.ThinkingLevel) != nil {
-		a.config.ThinkingLevel = ""
-	}
-	if a.config.Model != savedModel {
-		prefs.SetString("Model", a.config.Model)
-	}
+	a.config.Selection = loadSelection(prefs)
 	a.config.LastDict = prefs.String("LastDict")
 	a.config.NamesMapping = make(map[string]string)
 
@@ -71,13 +62,6 @@ func (a *focstApp) loadConfig() {
 		a.config.ContextSize = maxContextSizeGUI
 		prefs.SetInt("ContextSize", a.config.ContextSize)
 	}
-	a.config.Concurrency = prefs.IntWithFallback("Concurrency", 7)
-	if clamped, changed := pipeline.ClampConcurrency(a.config.Concurrency); changed {
-		logger.Warn("Concurrency clamped", "requested", a.config.Concurrency, "effective", clamped, "max", pipeline.MaxConcurrency)
-		a.config.Concurrency = clamped
-		prefs.SetInt("Concurrency", a.config.Concurrency)
-	}
-	a.config.PromptCPL = prefs.BoolWithFallback("PromptCPL", false)
 	a.config.NoPreprocess = prefs.BoolWithFallback("NoPreprocess", false)
 	a.config.NoPostprocess = prefs.BoolWithFallback("NoPostprocess", false)
 	a.config.NoLangPreprocess = prefs.BoolWithFallback("NoLangPreprocess", false)
@@ -112,35 +96,111 @@ func (a *focstApp) loadConfig() {
 	os.MkdirAll(namesDir, 0700)
 }
 
-func normalizeGeminiModel(model string) string {
-	if model == "" {
-		return defaultGUIModel
-	}
-	for _, id := range metadata.GeminiModelIDs() {
-		if model == id {
-			return model
-		}
-	}
-	logger.Warn("Unsupported model in preferences; fallback to default", "requested", model, "default", defaultGUIModel)
-	return defaultGUIModel
-}
-
 func (a *focstApp) saveConfig() {
 	prefs := fyne.CurrentApp().Preferences()
 	prefs.SetString("SourceLang", a.config.SourceLang)
 	prefs.SetString("TargetLang", a.config.TargetLang)
-	prefs.SetString("Model", a.config.Model)
-	prefs.SetString("ThinkingLevel", a.config.ThinkingLevel)
+	data, _ := json.Marshal(a.config.Selection)
+	prefs.SetString("TranslationSelection", string(data))
+	a.refreshIdle()
 	prefs.SetString("LastDict", a.config.LastDict)
 
 	// Advanced
 	prefs.SetInt("ChunkSize", a.config.ChunkSize)
 	prefs.SetInt("ContextSize", a.config.ContextSize)
-	prefs.SetInt("Concurrency", a.config.Concurrency)
-	prefs.SetBool("PromptCPL", a.config.PromptCPL)
 	prefs.SetBool("NoPreprocess", a.config.NoPreprocess)
 	prefs.SetBool("NoPostprocess", a.config.NoPostprocess)
 	prefs.SetBool("NoLangPreprocess", a.config.NoLangPreprocess)
 	prefs.SetBool("NoLangPostprocess", a.config.NoLangPostprocess)
 	prefs.SetInt("ExtractionMaxTokens", a.config.ExtractionMaxTokens)
+}
+
+type cloudChoice struct {
+	Provider, Model, Level string
+	Concurrency, MaxTokens int
+	PromptCPL              bool
+}
+
+type selection struct {
+	Local         bool
+	Profile       string
+	Cloud, Custom cloudChoice
+}
+
+func presetChoice(p pipeline.CloudPreset) cloudChoice {
+	return cloudChoice{Provider: p.Provider, Model: p.Model, Level: p.Effort, Concurrency: 7, MaxTokens: pipeline.DefaultCloudMaxTokens}
+}
+
+func loadSelection(p fyne.Preferences) selection {
+	var s selection
+	if raw := p.String("TranslationSelection"); raw != "" && json.Unmarshal([]byte(raw), &s) == nil && s.Cloud.Model != "" {
+		return s
+	}
+	s = selection{Cloud: presetChoice(pipeline.CloudPresets()[0])}
+	// Preserve a previously configured direct Google route and its exact model.
+	if old := p.String("Model"); old != "" {
+		n, _ := pipeline.ClampConcurrency(p.IntWithFallback("Concurrency", 7))
+		level := p.String("ThinkingLevel")
+		if metadata.ValidateGeminiThinkingLevel(old, level) != nil {
+			level = ""
+		}
+		s.Cloud = cloudChoice{pipeline.ProviderGemini, old, level, n, pipeline.DefaultCloudMaxTokens, p.Bool("PromptCPL")}
+		s.Custom = s.Cloud
+	}
+	return s
+}
+
+func (c cloudChoice) config() (pipeline.Config, error) {
+	cfg := pipeline.Config{Provider: c.Provider, Model: strings.TrimSpace(c.Model), Concurrency: c.Concurrency, MaxTokens: c.MaxTokens, PromptCPL: c.PromptCPL}
+	switch c.Provider {
+	case pipeline.ProviderGemini:
+		cfg.GeminiThinkingLevel = c.Level
+	case pipeline.ProviderOpenAI, pipeline.ProviderOpenRouter:
+		cfg.ReasoningEffort = c.Level
+	default:
+		return cfg, fmt.Errorf("select a cloud provider")
+	}
+	if cfg.Model == "" || cfg.Concurrency < 1 || cfg.Concurrency > 20 || cfg.MaxTokens < 1 {
+		return cfg, fmt.Errorf("enter a model ID, 1–20 concurrent requests and a positive output limit")
+	}
+	check := cfg
+	check.APIKey = "validation-only"
+	check.ChunkSize = 100
+	check, _ = check.Normalize()
+	if err := check.Validate(); err != nil {
+		return cfg, err
+	}
+	cfg.Model = check.Model
+	return cfg, nil
+}
+
+func (s selection) config() (pipeline.Config, error) {
+	if !s.Local {
+		return s.Cloud.config()
+	}
+	profiles, err := llamaserver.LoadProfiles()
+	if err != nil {
+		return pipeline.Config{}, err
+	}
+	p, ok := profiles[s.Profile]
+	if !ok {
+		return pipeline.Config{}, fmt.Errorf("select or create a local profile in Settings")
+	}
+	return localConfig(s.Profile, p)
+}
+
+func localConfig(name string, p llamaserver.Profile) (pipeline.Config, error) {
+	if err := p.Validate(); err != nil {
+		return pipeline.Config{}, err
+	}
+	l := p.Launch
+	l.Profile = name
+	if l.Mode == llamaserver.ModeStart {
+		if strings.TrimSpace(l.ModelPath) == "" {
+			return pipeline.Config{}, fmt.Errorf("select a GGUF model")
+		}
+		l.BaseURL = llamaserver.BaseURL(l.Host, l.Port)
+	}
+	l.KeepAlive = p.StayLoaded
+	return pipeline.Config{Provider: pipeline.ProviderLocal, Model: l.ModelAlias, LlamaServer: l, BaseURL: l.BaseURL, MaxTokens: p.MaxTokens, Concurrency: p.Concurrency}, nil
 }

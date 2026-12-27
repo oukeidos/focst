@@ -273,3 +273,20 @@ func TestRecoveryProviderVersions(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalVersion8(t *testing.T) {
+	l, err := LoadSessionLog("testdata/v8.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if l.RequestSettings.PromptVersion != "" || l.ChunkStates != nil || l.RequestSettings.Reasoning.Effort != "high" {
+		t.Fatal(l)
+	}
+	l.ChunkStates = []string{"completed", "completed"}
+	if l.Validate() == nil {
+		t.Fatal("contradictory chunk states accepted")
+	}
+}

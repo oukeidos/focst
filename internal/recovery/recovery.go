@@ -20,6 +20,9 @@ import (
 
 // RequestSettings contains replayable request controls, never credentials.
 type RequestSettings struct {
+	PromptVersion       string                       `json:"prompt_version,omitempty"`
+	LocalProfile        string                       `json:"local_profile,omitempty"`
+	LocalSettings       string                       `json:"local_settings,omitempty"`
 	GeminiThinkingLevel string                       `json:"gemini_thinking_level,omitempty"`
 	Reasoning           *openrouter.ReasoningOptions `json:"reasoning,omitempty"`
 	SourceEcho          bool                         `json:"source_echo"`
@@ -32,6 +35,8 @@ type RequestSettings struct {
 
 // SessionLog stores the state of a translation session for later repair.
 type SessionLog struct {
+	NamesID           string           `json:"names_id,omitempty"`
+	ChunkStates       []string         `json:"chunk_states,omitempty"`
 	PromptCPL         bool             `json:"prompt_cpl,omitempty"`
 	TemporaryGlossary bool             `json:"temporary_glossary,omitempty"`
 	RequestSettings   *RequestSettings `json:"request_settings,omitempty"`
@@ -72,6 +77,16 @@ type SessionLog struct {
 
 const CurrentLogVersion = 8
 
+func PromptVersion(provider string, cpl bool) string {
+	if provider == "local" {
+		return "L3"
+	}
+	if cpl {
+		return "D"
+	}
+	return "C"
+}
+
 // Validate checks if the session log is consistent and safe to resume.
 func (log *SessionLog) Validate() error {
 	if log.LogVersion != CurrentLogVersion {
@@ -91,6 +106,9 @@ func (log *SessionLog) Validate() error {
 	}
 	if log.RequestSettings.SourceEcho != (log.Provider == "local") || log.PromptCPL && log.Provider == "local" {
 		return fmt.Errorf("recovery layout does not match %s mode", log.Provider)
+	}
+	if version := log.RequestSettings.PromptVersion; version != "" && version != PromptVersion(log.Provider, log.PromptCPL) {
+		return fmt.Errorf("incompatible translation prompt %q", version)
 	}
 	if log.InputPath == "" {
 		return fmt.Errorf("input_path is empty")
@@ -188,9 +206,29 @@ func (log *SessionLog) Validate() error {
 	if len(log.FailedChunks) == 0 {
 		return fmt.Errorf("failed_chunks list is empty")
 	}
+	failed := map[int]bool{}
 	for _, idx := range log.FailedChunks {
+		if failed[idx] {
+			return fmt.Errorf("duplicate failed chunk %d", idx)
+		}
+		failed[idx] = true
 		if idx < 0 || idx >= log.TotalChunks {
 			return fmt.Errorf("failed chunk index out of range: %d", idx)
+		}
+	}
+	if len(log.ChunkStates) > 0 {
+		if len(log.ChunkStates) != log.TotalChunks {
+			return fmt.Errorf("inconsistent chunk state count")
+		}
+		for i, state := range log.ChunkStates {
+			switch state {
+			case "completed", "failed", "interrupted", "pending":
+			default:
+				return fmt.Errorf("unknown state for chunk %d", i)
+			}
+			if failed[i] == (state == "completed") {
+				return fmt.Errorf("inconsistent state for chunk %d", i)
+			}
 		}
 	}
 	if _, ok := language.GetLanguage(log.SourceLang); !ok {

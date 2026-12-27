@@ -205,8 +205,10 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 			"openrouter_reasoning_effort", cfg.ReasoningEffort, "openrouter_reasoning_budget", cfg.OpenRouterReasoningMaxTokens)
 	}
 	logger.Info("Starting translation", attrs...)
-	translated, failed, err := tr.TranslateSRT(ctx, segments, cfg.OnProgress)
-	if err != nil {
+	tracker := trackChunks(cfg.OnProgress)
+	translated, failed, err := tr.TranslateSRT(ctx, segments, tracker.observe)
+	translationErr := err
+	if err != nil && len(translated) == 0 {
 		return TranslationResult{Usage: addUsage(glossaryUsage, tr.GetUsage())}, fmt.Errorf("fatal translation error: %w", err)
 	}
 
@@ -400,6 +402,8 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 			TotalChunks:           totalChunks,
 			Status:                string(status),
 		}
+		session.NamesID = mappingID(cfg.NamesMapping)
+		tracker.record(session, canceled)
 		if len(chunkPlan.Chunks) > 0 {
 			session.ChunkPlan = &chunkPlan
 		}
@@ -419,6 +423,9 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 			}
 		}
 		result.RecoveryLogPath = logPath
+		if translationErr != nil {
+			return result, fmt.Errorf("fatal translation error: %w", translationErr)
+		}
 		return result, nil
 	}
 

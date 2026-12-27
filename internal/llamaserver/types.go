@@ -24,24 +24,28 @@ const (
 )
 
 type LaunchConfig struct {
-	Mode        Mode
-	ServerBin   string
-	ModelPath   string
-	ModelAlias  string
-	Host        string
-	Port        int
-	BaseURL     string
-	CtxSize     int
-	Parallel    int
-	Threads     int
-	CacheRAM    string
-	ExtraArgs   []string
-	LogFile     string
-	LoadTimeout time.Duration
-	KeepAlive   bool
+	Profile                                                  string
+	MTP, GPUOnly                                             bool
+	MTPPath, CacheType, FlashAttention, Reasoning, GPULayers string
+	Mode                                                     Mode
+	ServerBin                                                string
+	ModelPath                                                string
+	ModelAlias                                               string
+	Host                                                     string
+	Port                                                     int
+	BaseURL                                                  string
+	CtxSize                                                  int
+	Parallel                                                 int
+	Threads                                                  int
+	CacheRAM                                                 string
+	ExtraArgs                                                []string
+	LogFile                                                  string
+	LoadTimeout                                              time.Duration
+	KeepAlive                                                bool
 }
 
 type ManagedServer struct {
+	done    <-chan struct{}
 	BaseURL string
 	PID     int
 	Owned   bool

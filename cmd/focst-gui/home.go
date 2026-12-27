@@ -1,0 +1,407 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/oukeidos/focst/internal/llamaserver"
+	"github.com/oukeidos/focst/internal/metadata"
+	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/translation"
+	"github.com/oukeidos/focst/internal/translator"
+)
+
+type homeView struct {
+	body                          *fyne.Container
+	orbit                         *orbitView
+	model, action, settings, more *widget.Button
+	name, info                    *widget.Label
+	anim                          *fyne.Animation
+}
+
+type jobView struct {
+	model, provider, input, output, log, problem string
+	started                                      time.Time
+	elapsed, load                                time.Duration
+	total                                        int
+	done                                         map[int]bool
+	stopping                                     bool
+	usage                                        translation.UsageMetadata
+}
+
+func (j *jobView) observe(p translator.TranslationProgress) {
+	if p.TotalChunks > 0 {
+		j.total = p.TotalChunks
+	}
+	if p.State == translator.StateCompleted && p.ChunkIndex >= 0 && p.ChunkIndex < j.total {
+		j.done[p.ChunkIndex] = true
+	}
+	if p.Error != nil && p.State != translator.StateCanceled {
+		j.problem = p.Error.Error()
+	}
+}
+
+func (a *focstApp) busy() bool {
+	return a.closing || a.extracting || a.serverBusy || a.state == StateProcessing
+}
+
+func smallButton(label string, fn func()) *widget.Button {
+	b := widget.NewButton(label, fn)
+	b.Importance = widget.LowImportance
+	return b
+}
+
+func (a *focstApp) setupUI() {
+	h := &homeView{}
+	a.home = h
+	h.orbit = newOrbit(func() {
+		if a.busy() {
+			return
+		}
+		if a.state == StateIdle {
+			a.showFilePicker()
+		} else {
+			a.display(StateIdle)
+		}
+	})
+	h.model = smallButton("", a.quickMenu)
+	h.settings = smallButton("", a.showSettingsWindow)
+	h.settings.SetIcon(theme.SettingsIcon())
+	h.more = smallButton("", a.jobDetails)
+	h.more.SetIcon(theme.InfoIcon())
+	h.action = smallButton("", a.homeAction)
+	h.name = widget.NewLabel("")
+	h.info = widget.NewLabel("")
+	for _, l := range []*widget.Label{h.name, h.info} {
+		l.Alignment = fyne.TextAlignCenter
+		l.Truncation = fyne.TextTruncateEllipsis
+	}
+	h.info.Importance = widget.MediumImportance
+	head := container.NewStack(container.NewCenter(h.model), container.NewHBox(layout.NewSpacer(), h.settings))
+	foot := container.NewStack(container.NewCenter(h.action), container.NewHBox(layout.NewSpacer(), h.more))
+	h.body = container.NewVBox(layout.NewSpacer(), container.NewCenter(h.orbit), h.name, h.info, layout.NewSpacer())
+	body := container.NewBorder(head, foot, nil, nil, h.body)
+	a.window.SetContent(container.NewPadded(body))
+	a.display(StateIdle)
+}
+
+func (a *focstApp) routeLabel() string {
+	s := a.config.Selection
+	if s.Local {
+		return shorten(s.Profile, 22) + " · Local"
+	}
+	label := shorten(s.Cloud.Model, 18)
+	for _, p := range pipeline.CloudPresets() {
+		if match, err := pipeline.ResolvePreset(p.ID, s.Cloud.Provider); err == nil && match.Model == s.Cloud.Model {
+			label = p.Label
+		}
+	}
+	if s.Cloud.Level != "" {
+		label += " · " + strings.ToUpper(s.Cloud.Level[:1]) + s.Cloud.Level[1:]
+	}
+	if s.Cloud.Provider == pipeline.ProviderOpenAI {
+		label += " · OpenAI"
+	}
+	return label
+}
+
+func shorten(s string, n int) string {
+	v := []rune(s)
+	if len(v) > n {
+		return string(v[:n-1]) + "…"
+	}
+	return s
+}
+
+func (a *focstApp) refreshIdle() {
+	if a.home == nil || a.state != StateIdle {
+		return
+	}
+	h := a.home
+	h.model.SetText(a.routeLabel() + "  ▾")
+	h.action.SetText(strings.ToUpper(a.config.SourceLang + "   →   " + a.config.TargetLang))
+	defer h.body.Refresh()
+	h.name.Hide()
+	h.info.Hide()
+	if a.config.LastDict != "" && a.config.LastDict != emptyDictionaryName {
+		h.info.Show()
+		h.info.SetText(shorten(a.config.LastDict, 30))
+	}
+}
+
+func (a *focstApp) quickMenu() {
+	if a.busy() || a.state != StateIdle {
+		return
+	}
+	if a.currentSettingsWin != nil {
+		a.currentSettingsWin.RequestFocus()
+		return
+	}
+	var items []*fyne.MenuItem
+	choose := func(what string, s selection) {
+		item := fyne.NewMenuItem(what, func() { a.config.Selection = s; a.saveConfig() })
+		item.Checked = s == a.config.Selection
+		items = append(items, item)
+	}
+	current := a.config.Selection
+	for _, p := range pipeline.CloudPresets() {
+		s := current
+		s.Local = false
+		s.Cloud = presetChoice(p)
+		choose(p.Label+" · High     "+providerName(p.Provider), s)
+	}
+	if current.Custom.Model != "" && !slices.ContainsFunc(pipeline.CloudPresets(), func(p pipeline.CloudPreset) bool { return current.Custom == presetChoice(p) }) {
+		s := current
+		s.Local = false
+		s.Cloud = s.Custom
+		choose(shorten(s.Cloud.Model, 19)+" · "+providerName(s.Cloud.Provider), s)
+	}
+	profiles, err := llamaserver.LoadProfiles()
+	if err != nil {
+		dialog.ShowError(err, a.window)
+		return
+	}
+	var names []string
+	for name := range profiles {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		s := current
+		s.Local = true
+		s.Profile = name
+		choose(shorten(name, 25)+" · Local", s)
+	}
+	items = append(items, fyne.NewMenuItemSeparator(), fyne.NewMenuItem("Manage presets…", a.showSettingsWindow))
+	menu := widget.NewPopUpMenu(fyne.NewMenu("", items...), a.window.Canvas())
+	menu.ShowAtPosition(fyne.NewPos(max(0, (a.window.Canvas().Size().Width-menu.MinSize().Width)/2), 46))
+}
+
+func (a *focstApp) homeAction() {
+	switch a.state {
+	case StateIdle:
+		a.showSettingsWindow()
+		a.settingsTabs.SelectIndex(2)
+	case StateProcessing:
+		if a.job != nil && !a.job.stopping {
+			a.job.stopping = true
+			a.cancelActive("Stop & save")
+			a.home.action.SetText("Stopping…")
+		}
+	default:
+		if a.job != nil && a.job.log != "" {
+			a.startRepair(a.job.log)
+		} else {
+			a.display(StateIdle)
+		}
+	}
+}
+
+func (a *focstApp) setState(s AppState) { a.safeDo("state", func() { a.display(s) }) }
+func (a *focstApp) display(state AppState) {
+	h := a.home
+	if h.anim != nil {
+		h.anim.Stop()
+		h.anim = nil
+	}
+	a.state = state
+	o := h.orbit
+	o.frame = orbitFrame{state: state}
+	h.more.Hide()
+	if state == StateIdle {
+		a.job = nil
+		a.refreshIdle()
+		o.Refresh()
+		return
+	}
+	j := a.job
+	if j == nil {
+		j = &jobView{}
+		a.job = j
+	}
+	defer h.body.Refresh()
+	h.name.Show()
+	h.info.Show()
+	label := shorten(j.model, 21)
+	if j.provider == pipeline.ProviderLocal && j.model == llamaserver.Gemma31B().Launch.ModelAlias {
+		label = "Gemma 4 31B"
+	}
+	h.model.SetText(label + " · " + providerName(j.provider))
+	if state == StateProcessing {
+		a.drawProgress()
+		h.anim = fyne.NewAnimation(orbitPeriod, func(frac float32) {
+			if a.job != j || a.state != StateProcessing {
+				return
+			}
+			o.frame.angle = tau * float64(frac)
+			o.art.Refresh()
+			if time.Since(j.started)/time.Second != j.elapsed/time.Second {
+				a.drawProgress()
+			}
+		})
+		h.anim.Curve = fyne.AnimationLinear
+		h.anim.RepeatCount = fyne.AnimationRepeatForever
+		h.anim.Start()
+		return
+	}
+	h.more.Show()
+	h.action.SetText("New translation")
+	if j.log != "" {
+		h.action.SetText("Resume")
+	}
+	o.frame.progress = float64(len(j.done)) / float64(max(j.total, 1))
+	switch state {
+	case StateSuccess:
+		o.frame.progress = 1
+		h.name.SetText(filepath.Base(j.output))
+		h.info.SetText(clockLabel(j.elapsed) + "   ·   " + j.cost())
+	case StateCanceled:
+		h.name.SetText("Stopped")
+		if j.log != "" {
+			h.name.SetText("Progress saved")
+		}
+	case StateFailure:
+		h.name.SetText("Translation failed")
+	case StatePartialSuccess:
+		h.name.SetText("Partial translation")
+	}
+	if state != StateSuccess {
+		h.info.SetText(j.counter())
+	}
+	o.Refresh()
+}
+
+func (j *jobView) counter() string {
+	if j.total == 0 {
+		return clockLabel(j.elapsed)
+	}
+	return fmt.Sprintf("%d of %d chunks   ·   %s", len(j.done), j.total, clockLabel(j.elapsed))
+}
+
+func clockLabel(d time.Duration) string {
+	return fmt.Sprintf("%02d:%02d", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+func (a *focstApp) drawProgress() {
+	h, j := a.home, a.job
+	j.elapsed = time.Since(j.started)
+	o := h.orbit
+	o.frame.loading = j.total == 0
+	if o.frame.loading {
+		text := "Preparing subtitles"
+		if j.provider == pipeline.ProviderLocal {
+			text = "Loading model"
+		}
+		h.name.SetText(text)
+	} else {
+		h.name.SetText(filepath.Base(j.input))
+		o.frame.progress = float64(len(j.done)) / float64(j.total)
+		o.number.Text = fmt.Sprint(int(math.Round(o.frame.progress * 100)))
+	}
+	if !j.stopping {
+		if o.frame.loading {
+			h.action.SetText("Cancel")
+		} else {
+			h.action.SetText("Stop & save")
+		}
+	}
+	h.info.SetText(j.counter())
+	o.Refresh()
+}
+
+func (j *jobView) cost() string {
+	u := j.usage
+	if j.provider == pipeline.ProviderLocal {
+		return "Local · no API cost"
+	}
+	if u.CostReported && !u.CostUnavailable {
+		return fmt.Sprintf("$%.6f", u.Cost)
+	}
+	if u.TotalTokenCount > 0 {
+		var in, out float64
+		if j.provider == pipeline.ProviderGemini {
+			if m, ok := metadata.GeminiPricing(j.model); ok {
+				in, out = m.InputPerMillion, m.OutputPerMillion
+			}
+		}
+		if j.provider == pipeline.ProviderOpenAI {
+			if m, ok := metadata.OpenAIPricing(j.model); ok {
+				in, out = m.InputPerMillion, m.OutputPerMillion
+			}
+		}
+		if in > 0 {
+			return fmt.Sprintf("Est. $%.6f", (float64(u.PromptTokenCount)*in+float64(u.TotalTokenCount-u.PromptTokenCount)*out)/1e6)
+		}
+	}
+	return "Cost unavailable"
+}
+
+func (a *focstApp) jobDetails() {
+	j := a.job
+	if j == nil {
+		return
+	}
+	w := fyne.CurrentApp().NewWindow("FoCST · Job details")
+	info := fmt.Sprintf("%s   ·   %s\n%s\n%s   ·   %d tokens", j.model, providerName(j.provider), j.counter(), j.cost(), j.usage.TotalTokenCount)
+	if j.load > 0 {
+		info += fmt.Sprintf("\nServer preparation   %.2fs", j.load.Seconds())
+	}
+	for _, x := range []string{j.input, j.output, j.log, j.problem} {
+		if x != "" {
+			info += "\n\n" + x
+		}
+	}
+	text := widget.NewLabel(info)
+	text.Wrapping = fyne.TextWrapBreak
+	folder := j.output
+	if folder == "" {
+		folder = j.log
+	}
+	if folder == "" {
+		folder = j.input
+	}
+	btn := widget.NewButton("Open folder", func() {
+		path, _ := filepath.Abs(filepath.Dir(folder))
+		path = filepath.ToSlash(path)
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+		if err := fyne.CurrentApp().OpenURL(&url.URL{Scheme: "file", Path: path}); err != nil {
+			dialog.ShowError(err, w)
+		}
+	})
+	w.SetContent(container.NewPadded(container.NewBorder(nil, btn, nil, nil, container.NewVScroll(text))))
+	w.Resize(fyne.NewSize(540, 370))
+	w.Show()
+}
+
+func (a *focstApp) shutdown() {
+	if a.closing {
+		return
+	}
+	a.closing = true
+	a.cancelActive("window closed")
+	if a.home.anim != nil {
+		a.home.anim.Stop()
+		a.home.anim = nil
+	}
+	a.home.action.SetText("Closing…")
+	a.safeGo("shutdown", func() {
+		a.workers.Wait()
+		_ = a.servers.Stop(context.Background())
+		a.safeDo("close", func() { clear(a.keys); a.window.SetCloseIntercept(nil); a.window.Close() })
+	})
+}

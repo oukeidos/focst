@@ -1,46 +1,119 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-func TestNormalizeGeminiModel(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "empty uses hydrogen", input: "", want: "gemini-4-hydrogen"},
-		{name: "hydrogen kept", input: "gemini-4-hydrogen", want: "gemini-4-hydrogen"},
-		{name: "neon kept", input: "gemini-4-neon", want: "gemini-4-neon"},
-		{name: "carbon kept", input: "gemini-4-carbon", want: "gemini-4-carbon"},
-		{name: "argon falls back", input: "gemini-4-argon", want: defaultGUIModel},
-		{name: "flash falls back", input: "gemini-3.8-flash", want: defaultGUIModel},
-		{name: "flash lite falls back", input: "gemini-3.5-flash-lite", want: defaultGUIModel},
-		{name: "pro falls back", input: "gemini-3.1-pro-preview", want: defaultGUIModel},
-		{name: "old flash migrates", input: "gemini-3.7-flash", want: defaultGUIModel},
-		{
-			name:  "removed flash preview falls back",
-			input: "gemini-3-flash-preview",
-			want:  defaultGUIModel,
-		},
-		{
-			name:  "removed legacy model falls back",
-			input: "gemini-3-pro-preview",
-			want:  defaultGUIModel,
-		},
-		{
-			name:  "unknown model falls back",
-			input: "unknown-model",
-			want:  defaultGUIModel,
-		},
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
+
+	"github.com/oukeidos/focst/internal/llamaserver"
+	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/translator"
+)
+
+func guiFixture(t *testing.T) fyne.App {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "APPDATA"} {
+		t.Setenv(key, dir)
 	}
+	app := test.NewApp()
+	t.Cleanup(app.Quit)
+	return app
+}
 
-	for _, tc := range tests {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			got := normalizeGeminiModel(tc.input)
-			if got != tc.want {
-				t.Fatalf("normalizeGeminiModel(%q) = %q, want %q", tc.input, got, tc.want)
-			}
-		})
+func TestSelectionMigration(t *testing.T) {
+	p := guiFixture(t).Preferences()
+	s := loadSelection(p)
+	if s.Local || s.Cloud != presetChoice(pipeline.CloudPresets()[0]) {
+		t.Fatal(s)
+	}
+	p.SetString("Model", "gemini-experimental")
+	p.SetString("ThinkingLevel", "high")
+	p.SetBool("PromptCPL", true)
+	s = loadSelection(p)
+	if s.Cloud.Provider != "gemini" || s.Cloud.Model != "gemini-experimental" || !s.Cloud.PromptCPL || s.Cloud.Level != "high" {
+		t.Fatal(s)
+	}
+}
+
+func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
+	p := guiFixture(t).Preferences()
+	for _, tc := range []struct{ provider, service, id, level string }{
+		{"OpenRouter", "openrouter", "deepseek/deepseek-v4.1-flash-1214", "none"},
+		{"Google", "gemini", "gemini-experimental", modelDefault},
+		{"OpenAI", "openai", "custom-version", "low"},
+	} {
+		s := loadSelection(p)
+		view, apply := cloudEditor(&s)
+		fields := view.(*fyne.Container).Objects[0].(*widget.Form).Items
+		preset := fields[0].Widget.(*widget.Select)
+		preset.SetSelected("Custom")
+		fields[1].Widget.(*widget.Select).SetSelected(tc.provider)
+		model := fields[2].Widget.(*widget.Entry)
+		model.SetText(tc.id)
+		fields[3].Widget.(*widget.Select).SetSelected(tc.level)
+		if err := apply(); err != nil {
+			t.Fatal(err)
+		}
+		if s.Cloud.Provider != tc.service || s.Cloud.Model != tc.id || s.Cloud != s.Custom {
+			t.Fatal(s)
+		}
+		original := s.Cloud
+		preset.SetSelected("GPT-6 Luna")
+		if err := apply(); err != nil || s.Cloud.Model != "openai/gpt-6-luna" {
+			t.Fatal(s, err)
+		}
+		a := &focstApp{config: AppConfig{Selection: s}}
+		a.saveConfig()
+		saved := loadSelection(p)
+		if saved.Custom != original || saved.Cloud != s.Cloud {
+			t.Fatal(saved)
+		}
+		preset.SetSelected("Custom")
+		if err := apply(); err != nil || s.Cloud != original {
+			t.Fatal(s, err)
+		}
+	}
+}
+
+func TestLocalSelectionAndOrbit(t *testing.T) {
+	app := guiFixture(t)
+	p := llamaserver.DefaultProfile()
+	p.Launch.Mode = llamaserver.ModeExternal
+	p.Launch.ModelAlias = "my-model"
+	if err := llamaserver.SaveProfiles(llamaserver.Profiles{"demo": p}); err != nil {
+		t.Fatal(err)
+	}
+	a := newFocstApp(app.NewWindow("FoCST"))
+	s := a.config.Selection
+	s.Local, s.Profile = true, "demo"
+	cfg, err := s.config()
+	if err != nil || cfg.Model != "my-model" || cfg.Provider != "local" {
+		t.Fatal(cfg, err)
+	}
+	called := false
+	a.withKey(cfg.Provider, "test.srt", func(key string) {
+		called = true
+		if key != "" {
+			t.Fatal(key)
+		}
+	})
+	if !called || a.home.name.Visible() {
+		t.Fatal("unexpected idle state")
+	}
+	j := &jobView{done: map[int]bool{}}
+	for _, i := range []int{2, 0, 2} {
+		j.observe(translator.TranslationProgress{ChunkIndex: i, TotalChunks: 3, State: translator.StateCompleted})
+	}
+	a.job = j
+	a.display(StateProcessing)
+	if len(j.done) != 2 || a.home.orbit.number.Text != "67" || a.home.anim == nil {
+		t.Fatal("invalid progress")
+	}
+	a.display(StateCanceled)
+	if a.home.anim != nil {
+		t.Fatal("animation still running")
 	}
 }

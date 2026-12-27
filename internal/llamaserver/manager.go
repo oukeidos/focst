@@ -1,12 +1,15 @@
 package llamaserver
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,11 +25,15 @@ func NewManager() *DefaultManager {
 }
 
 func (m *DefaultManager) Ensure(ctx context.Context, cfg LaunchConfig) (ManagedServer, func(context.Context) error, error) {
-	userCfg, _, err := userconfig.LoadDefault()
-	if err != nil {
-		return ManagedServer{}, nil, err
+	var defaults userconfig.LocalConfig
+	if cfg.Mode == ModeStart && cfg.Profile == "" {
+		userCfg, _, err := userconfig.LoadDefault()
+		if err != nil {
+			return ManagedServer{}, nil, err
+		}
+		defaults = userCfg.Local
 	}
-	cfg, err = ResolveConfig(cfg, userCfg.Local)
+	cfg, err := ResolveConfig(cfg, defaults)
 	if err != nil {
 		return ManagedServer{}, nil, err
 	}
@@ -92,7 +99,15 @@ func (m *DefaultManager) ensureStarted(ctx context.Context, cfg LaunchConfig) (M
 		return ManagedServer{}, nil, fmt.Errorf("failed to open llama log file: %w", err)
 	}
 
-	args, err := BuildArgs(cfg)
+	// Capture stderr once. A second writer with --log-file can truncate previous launches.
+	offset, err := logFile.Seek(0, 2)
+	if err != nil {
+		_ = logFile.Close()
+		return ManagedServer{}, nil, err
+	}
+	argsConfig := cfg
+	argsConfig.LogFile = ""
+	args, err := BuildArgs(argsConfig)
 	if err != nil {
 		_ = logFile.Close()
 		return ManagedServer{}, nil, err
@@ -121,15 +136,21 @@ func (m *DefaultManager) ensureStarted(ctx context.Context, cfg LaunchConfig) (M
 		_ = logFile.Close()
 		return ManagedServer{}, nil, fmt.Errorf("failed to start llama-server: %w", err)
 	}
+	done := make(chan struct{})
 	waitCh := make(chan error, 1)
 	go func() {
-		waitCh <- cmd.Wait()
+		waitErr := cmd.Wait()
+		close(done)
+		waitCh <- waitErr
 		close(waitCh)
 		_ = logFile.Close()
 	}()
 
 	started := time.Now()
 	status, err := waitReady(ctx, cfg, waitCh)
+	if err == nil && cfg.GPUOnly {
+		err = verifyGPULayers(cfg.LogFile, offset, cfg.MTP)
+	}
 	if err != nil {
 		_ = stopProcess(context.Background(), cmd.Process, waitCh)
 		return ManagedServer{}, nil, err
@@ -162,6 +183,10 @@ func (m *DefaultManager) ensureStarted(ctx context.Context, cfg LaunchConfig) (M
 			"model", cfg.ModelAlias,
 		)
 		err := stopProcess(cleanupCtx, cmd.Process, waitCh)
+		var exited *exec.ExitError
+		if errors.As(err, &exited) {
+			err = nil
+		}
 		logger.Info("llama.cpp server stopped",
 			"event", "llama_server_stopped",
 			"pid", cmd.Process.Pid,
@@ -174,6 +199,7 @@ func (m *DefaultManager) ensureStarted(ctx context.Context, cfg LaunchConfig) (M
 	return ManagedServer{
 		BaseURL: cfg.BaseURL,
 		PID:     cmd.Process.Pid,
+		done:    done,
 		Owned:   true,
 		Config:  cfg,
 		LogFile: cfg.LogFile,
@@ -244,7 +270,7 @@ func ensurePortFree(host string, port int) error {
 	address := net.JoinHostPort(host, strconv.Itoa(port))
 	ln, err := net.Listen("tcp", address)
 	if err != nil {
-		return fmt.Errorf("llama server port is occupied or unavailable: %s: %w", address, err)
+		return fmt.Errorf("llama server port %s is occupied or unavailable, select external mode or a different port: %w", address, err)
 	}
 	return ln.Close()
 }
@@ -279,4 +305,39 @@ func stopProcess(ctx context.Context, proc *os.Process, waitCh <-chan error) err
 		_ = proc.Kill()
 		return ctx.Err()
 	}
+}
+
+var offloadedLayers = regexp.MustCompile(`offloaded ([0-9]+)/([0-9]+) layers to GPU`)
+
+// Only inspect this launch. CPU mapped embeddings are expected even with all
+// repeating layers offloaded. MTP requires a second successful load report.
+func verifyGPULayers(path string, offset int64, mtp bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err = f.Seek(offset, 0); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(nil, 4<<20)
+	count := 0
+	for scanner.Scan() {
+		m := offloadedLayers.FindStringSubmatch(scanner.Text())
+		if m == nil {
+			continue
+		}
+		if m[1] != m[2] || m[1] == "0" {
+			return fmt.Errorf("GPU-only profile loaded %s/%s layers on GPU, see %s", m[1], m[2], path)
+		}
+		count++
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	if count == 0 || mtp && count < 2 {
+		return fmt.Errorf("cannot verify full GPU layer offload, see %s", path)
+	}
+	return nil
 }

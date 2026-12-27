@@ -16,6 +16,7 @@ import (
 // Config holds all configuration required for running a translation or repair session.
 type Config struct {
 	RepairOverrides map[string]bool
+	RecoveryHash    [32]byte
 
 	// IO Paths
 	InputPath  string

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,12 @@ func ResolveConfig(cfg LaunchConfig, userCfg userconfig.LocalConfig) (LaunchConf
 			return LaunchConfig{}, err
 		}
 		cfg.ModelPath = modelPath
+		if cfg.MTP {
+			cfg.MTPPath, err = cleanFile(cfg.MTPPath, "MTP model")
+			if err != nil {
+				return LaunchConfig{}, err
+			}
+		}
 	}
 	return cfg, nil
 }
@@ -86,7 +93,7 @@ func cleanExecutable(path, source string) (string, error) {
 	if info.IsDir() {
 		return "", fmt.Errorf("%s is a directory, expected executable: %s", source, cleaned)
 	}
-	if info.Mode()&0111 == 0 {
+	if runtime.GOOS != "windows" && info.Mode()&0111 == 0 {
 		return "", fmt.Errorf("%s is not executable: %s", source, cleaned)
 	}
 	return cleaned, nil

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/srt"
@@ -29,6 +30,15 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := buildRecoveryLog(t, input, "out.srt", true)
+	log.NamesPath = "names.json"
+	log.NamesID = mappingID(map[string]string{"呼称": "original-name"})
+	dictionary, e := names.EncodeMappings([]names.CharacterMapping{{Source: "呼称", Target: "original-name"}}, log.SourceLang, log.TargetLang)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(dir, log.NamesPath), dictionary, 0600); e != nil {
+		t.Fatal(e)
+	}
 	log.PromptCPL = true
 	log.Provider = "openrouter"
 	log.Model = "saved/model"
@@ -63,6 +73,9 @@ func TestCloudRepairPreservesSettingsAndPartialProgress(t *testing.T) {
 		}
 		if body.Model != "saved/model" || body.Reasoning == nil || body.Reasoning.Effort != "medium" {
 			t.Errorf("settings not restored: %+v", body)
+		}
+		if !strings.Contains(body.Messages[0].Content, "original-name") {
+			t.Error("file dictionary missing from repaired request")
 		}
 		schema, _ := json.Marshal(body.Format)
 		if strings.Contains(string(schema), "source_text") || !strings.Contains(body.Messages[0].Content, "Keep each line to 16 characters") {

@@ -1,0 +1,9 @@
+{
+  "log_version":8, "provider":"openrouter", "model":"openai/gpt-6-luna",
+  "request_settings":{"source_echo":false,"reasoning":{"effort":"high"},"retry_attempts":2},
+  "input_path":"sample.srt", "output_path":"sample_ko.srt",
+  "input_hash":"sha256:1", "segments_checksum":"sha256:2",
+  "max_tokens":32768, "chunk_size":100, "context_size":5, "concurrency":7,
+  "source_lang":"ja", "target_lang":"ko",
+  "failed_chunks":[1], "total_chunks":2, "status":"Partial Success"
+}

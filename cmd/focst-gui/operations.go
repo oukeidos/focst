@@ -4,162 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/dialog"
 
-	"github.com/oukeidos/focst/internal/auth"
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/openai"
 	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translator"
 )
 
 var errOpenAIKeyMissing = errors.New("openai api key is required")
 
-func (a *focstApp) startTranslation(inputPath string) {
-	a.setState(StateProcessing)
-	a.lastRecoveryLogPath = ""
-
-	// Mock flow for debug files
-	if state, ok := debugStateForPath(inputPath); ok {
-		time.Sleep(1 * time.Second)
-		a.setState(state)
-		return
-	}
-
-	apiKey := a.sessionKey
-	if apiKey == "" {
-		apiKey, _ = auth.GetKey("gemini", false)
-	}
-
-	if apiKey == "" {
-		a.flashRed()
-		a.setState(StateNoKey)
-		return
-	}
-
-	// Prepare Config
-	// Note: We need to resolve languages here or inside pipeline? Pipeline expects codes/names.
-	// Config has SourceLang/TargetLang strings which pipeline resolves.
-	cfg := pipeline.Config{
-		Provider:            pipeline.ProviderGemini,
-		InputPath:           inputPath,
-		OutputPath:          srt.GenerateOutputPath(inputPath, language.Languages[a.config.TargetLang].Code),
-		APIKey:              apiKey,
-		Model:               a.config.Model,
-		GeminiThinkingLevel: a.config.ThinkingLevel,
-		ChunkSize:           a.config.ChunkSize,
-		SentenceAwareChunks: true,
-		ContextSize:         a.config.ContextSize,
-		Concurrency:         a.config.Concurrency,
-		PromptCPL:           a.config.PromptCPL,
-		NoPreprocess:        a.config.NoPreprocess,
-		NoPostprocess:       a.config.NoPostprocess,
-		NoLangPreprocess:    a.config.NoLangPreprocess,
-		NoLangPostprocess:   a.config.NoLangPostprocess,
-		SourceLang:          a.config.SourceLang,
-		TargetLang:          a.config.TargetLang,
-		NamesMapping:        a.config.NamesMapping,
-		OnProgress: func(p translator.TranslationProgress) {
-			// Update UI with progress?
-			// The original GUI didn't seem to show detailed chunk progress in the main view,
-			// just StateProcessing spinner/text.
-			// We can log it.
-			logger.Info("GUI Progress", "chunk", p.ChunkIndex, "status", p.State)
-		},
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancelID := a.setActiveCancel(cancel)
-	a.safeGo("ops.translate", func() {
-		defer a.clearActiveCancel(cancelID)
-		result, err := pipeline.RunTranslation(ctx, cfg)
-		if err != nil {
-			a.lastRecoveryLogPath = ""
-			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-				a.setState(StateCanceled)
-				return
-			}
-			if isModelNotFound(err) {
-				a.safeDo("ops.translate.model_not_found_dialog", func() {
-					dialog.ShowError(fmt.Errorf("Model not found or no access. Please choose a different model in Settings."), a.window)
-				})
-			}
-			logger.Error("Translation failed", "error", err)
-			a.setState(StateFailure)
-			return
-		}
-		a.lastRecoveryLogPath = result.RecoveryLogPath
-		a.setState(stateForTranslationResult(result))
-	})
-}
-
-func (a *focstApp) startRepair(logPath string) {
-	a.setState(StateProcessing)
-
-	// Mock flow for debug files
-	if state, ok := debugStateForPath(logPath); ok {
-		time.Sleep(1 * time.Second)
-		a.setState(state)
-		return
-	}
-
-	apiKey := a.sessionKey
-	if apiKey == "" {
-		apiKey, _ = auth.GetKey("gemini", false)
-	}
-
-	if apiKey == "" {
-		a.flashRed()
-		a.setState(StateNoKey)
-		return
-	}
-
-	cfg := pipeline.Config{
-		Provider:          pipeline.ProviderGemini,
-		LogPath:           logPath,
-		APIKey:            apiKey,
-		PromptCPL:         a.config.PromptCPL,
-		NoPostprocess:     a.config.NoPostprocess,
-		NoLangPostprocess: a.config.NoLangPostprocess,
-		NamesMapping:      a.config.NamesMapping,
-		OnProgress: func(p translator.TranslationProgress) {
-			logger.Info("GUI Repair Progress", "chunk", p.ChunkIndex, "state", p.State)
-		},
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancelID := a.setActiveCancel(cancel)
-	a.safeGo("ops.repair", func() {
-		defer a.clearActiveCancel(cancelID)
-		_, err := pipeline.RunRepair(ctx, cfg)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-				a.setState(StateCanceled)
-				return
-			}
-			if isModelNotFound(err) {
-				a.safeDo("ops.repair.model_not_found_dialog", func() {
-					dialog.ShowError(fmt.Errorf("Model not found or no access. Please choose a different model in Settings."), a.window)
-				})
-			}
-			logger.Error("Repair failed", "error", err)
-			a.setState(StateFailure)
-		} else {
-			a.setState(StateSuccess)
-		}
-	})
-}
-
 func (a *focstApp) startNameExtraction(workType, title, year string, parent fyne.Window, onDone func(map[string]string, error)) {
-	key, _ := auth.GetKey("openai", false) // names.Extractor currently uses openai client
+	if a.busy() {
+		onDone(nil, fmt.Errorf("wait for the current job"))
+		return
+	}
+	key := a.serviceKey("openai")
 	if key == "" {
 		a.safeDo("ops.names.no_key_dialog", func() {
 			dialog.ShowInformation("No API Key", "Please save an OpenAI Key in the Keys tab first.", parent)
@@ -173,14 +44,18 @@ func (a *focstApp) startNameExtraction(workType, title, year string, parent fyne
 	ctx, cancel := context.WithCancel(context.Background())
 	cancelID := a.setActiveCancel(cancel)
 
+	a.extracting = true
+	src, tgt, limit := a.config.SourceLang, a.config.TargetLang, a.config.ExtractionMaxTokens
+	a.workers.Add(1)
 	a.safeGo("ops.names.extract", func() {
+		defer a.workers.Done()
+		defer cancel()
+		defer a.safeDo("names.finished", func() { a.extracting = false })
 		defer a.clearActiveCancel(cancelID)
 		client := openai.NewClient(key, metadata.DefaultOpenAINamesModel)
 		ex := names.NewExtractor(client)
-		src := a.config.SourceLang
-		tgt := a.config.TargetLang
 
-		res, _, err := ex.Extract(ctx, workType, title, year, a.config.ExtractionMaxTokens, src, tgt)
+		res, _, err := ex.Extract(ctx, workType, title, year, limit, src, tgt)
 		if errors.Is(err, context.Canceled) {
 			return
 		}
@@ -244,4 +119,174 @@ func stateForTranslationResult(result pipeline.TranslationResult) AppState {
 		// Treat empty/unknown status as failure to avoid false-positive success states.
 		return StateFailure
 	}
+}
+
+func (a *focstApp) startTranslation(input string) {
+	if a.busy() {
+		return
+	}
+	if state, ok := debugStateForPath(input); ok {
+		a.display(state)
+		return
+	}
+	c := a.config
+	cfg, err := c.Selection.config()
+	if err != nil {
+		a.showSettingsWindow()
+		a.pendingInput = input
+		a.settingsTabs.SelectIndex(0)
+		dialog.ShowError(err, a.currentSettingsWin)
+		return
+	}
+	cfg.InputPath = input
+	cfg.OutputPath = srt.GenerateOutputPath(input, language.Languages[c.TargetLang].Code)
+	cfg.SourceLang, cfg.TargetLang = c.SourceLang, c.TargetLang
+	cfg.ChunkSize, cfg.ContextSize = c.ChunkSize, c.ContextSize
+	cfg.SentenceAwareChunks = true
+	cfg.NoPreprocess, cfg.NoLangPreprocess = c.NoPreprocess, c.NoLangPreprocess
+	cfg.NoPostprocess, cfg.NoLangPostprocess = c.NoPostprocess, c.NoLangPostprocess
+	cfg.NamesMapping = maps.Clone(c.NamesMapping)
+	a.withKey(cfg.Provider, filepath.Base(input), func(key string) {
+		cfg.APIKey = key
+		a.run(cfg, nil)
+	})
+}
+
+func (a *focstApp) startRepair(path string) {
+	if a.busy() {
+		return
+	}
+	if state, ok := debugStateForPath(path); ok {
+		a.display(state)
+		return
+	}
+	log, hash, err := recovery.LoadSessionLogWithHash(path)
+	if err == nil {
+		err = log.Validate()
+	}
+	if err != nil {
+		dialog.ShowError(err, a.window)
+		return
+	}
+	cfg := pipeline.Config{Provider: log.Provider}
+	extra := ""
+	if log.Provider == pipeline.ProviderLocal {
+		s := a.config.Selection
+		s.Local = true
+		cfg, err = s.config()
+		if err != nil {
+			a.showSettingsWindow()
+			dialog.ShowError(err, a.currentSettingsWin)
+			return
+		}
+		if cfg.Model != log.Model {
+			dialog.ShowError(fmt.Errorf("select a trusted local profile for %s before resuming", log.Model), a.window)
+			return
+		}
+		extra = "\nProfile   " + s.Profile
+		if log.RequestSettings.LocalProfile != "" && s.Profile != log.RequestSettings.LocalProfile {
+			extra += "\nPrevious   " + log.RequestSettings.LocalProfile
+		}
+	}
+	cfg.LogPath = path
+	cfg.RecoveryHash = hash
+	cfg.Model = log.Model
+	cfg.NamesMapping = maps.Clone(a.config.NamesMapping)
+	message := fmt.Sprintf("%s\n%s · %s\n%d of %d chunks remaining%s", shorten(filepath.Base(log.InputPath), 28), providerName(log.Provider), shorten(log.Model, 24), len(log.FailedChunks), log.TotalChunks, extra)
+	dialog.ShowConfirm("Resume translation", message, func(ok bool) {
+		if !ok || a.busy() {
+			return
+		}
+		a.withKey(cfg.Provider, filepath.Base(log.InputPath), func(key string) { cfg.APIKey = key; a.run(cfg, log) })
+	}, a.window)
+}
+
+// Snapshot all widget state on the UI thread. Worker callbacks only enqueue
+// immutable values, and an old job cannot update the next job's display.
+func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
+	if a.busy() {
+		return
+	}
+	j := &jobView{model: cfg.Model, provider: cfg.Provider, started: time.Now(), input: cfg.InputPath, done: map[int]bool{}}
+	if log != nil {
+		j.input = recovery.ResolveInputPath(cfg.LogPath, log.InputPath)
+		j.output = recovery.ResolveOutputPath(cfg.LogPath, log.OutputPath)
+		j.log = cfg.LogPath
+		failed := make(map[int]bool, len(log.FailedChunks))
+		for _, i := range log.FailedChunks {
+			failed[i] = true
+		}
+		for i := 0; i < log.TotalChunks; i++ {
+			if !failed[i] {
+				j.done[i] = true
+			}
+		}
+	}
+	a.job = j
+	a.display(StateProcessing)
+	cfg.LlamaManager = a.servers
+	cfg.OnProgress = func(p translator.TranslationProgress) {
+		a.safeDo("translation.progress", func() {
+			if a.job != j || a.state != StateProcessing || a.closing {
+				return
+			}
+			if j.total == 0 && j.provider == pipeline.ProviderLocal {
+				j.load = time.Since(j.started)
+			}
+			j.observe(p)
+			a.drawProgress()
+		})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	id := a.setActiveCancel(cancel)
+	a.workers.Add(1)
+	a.safeGo("translation", func() {
+		defer a.workers.Done()
+		defer cancel()
+		defer a.clearActiveCancel(id)
+		var result pipeline.TranslationResult
+		var err error
+		if log != nil {
+			r, e := pipeline.RunRepair(ctx, cfg)
+			err = e
+			result.Usage = r.Usage
+			if err == nil {
+				result.Status = pipeline.TranslationStatusSuccess
+			} else {
+				result.RecoveryLogPath = cfg.LogPath
+				result.Status = pipeline.TranslationStatusPartialSuccess
+			}
+		} else {
+			result, err = pipeline.RunTranslation(ctx, cfg)
+		}
+		canceled := ctx.Err() != nil
+		elapsed := time.Since(j.started)
+		a.safeDo("translation.finished", func() {
+			if a.job != j || a.closing {
+				return
+			}
+			j.elapsed = elapsed
+			j.usage = result.Usage
+			j.log = result.RecoveryLogPath
+			if result.OutputPath != "" {
+				j.output = result.OutputPath
+			}
+			state := stateForTranslationResult(result)
+			if err != nil {
+				j.problem = err.Error()
+				logger.Error("Job failed", "error", err)
+				state = StateFailure
+			}
+			if canceled && state != StateSuccess {
+				state = StateCanceled
+			}
+			if state == StateSuccess {
+				j.problem = ""
+			}
+			a.display(state)
+			if state == StateFailure && j.problem != "" {
+				a.jobDetails()
+			}
+		})
+	})
 }

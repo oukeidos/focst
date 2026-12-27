@@ -134,7 +134,7 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 		return err
 	}
 	if cfg.Provider == pipeline.ProviderLocal && !flagChanged(cmd, "concurrency") {
-		opts.concurrency = 1
+		opts.concurrency = max(1, cfg.Concurrency)
 	}
 	logLevel := logger.LevelInfo
 	if opts.debug {
@@ -166,7 +166,9 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.InputPath = args[0]
 	cfg.OutputPath = args[1]
 	cfg.LogPath = opts.logFilePath
-	cfg.MaxTokens = opts.maxTokens
+	if flagChanged(cmd, "max-tokens") || cfg.MaxTokens == 0 {
+		cfg.MaxTokens = opts.maxTokens
+	}
 	cfg.TranslationTimeout = opts.translationTimeout
 	cfg.TranslationRetryAttempts = opts.translationRetryAttempts
 	cfg.TranslationRetryBaseBackoff = opts.translationRetryBaseBackoff

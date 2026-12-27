@@ -18,7 +18,7 @@ import (
 
 type modeOptions struct {
 	llama                                                                          llamaServerOptions
-	mode, baseURL, modelName                                                       string
+	preset, mode, baseURL, modelName                                               string
 	geminiThinkingLevel                                                            string
 	openRouterAPIKey, openRouterEnvFile, openRouterHTTPReferer, openRouterAppTitle string
 	openRouterReasoningEnabled, reasoningEffort                                    string
@@ -54,6 +54,7 @@ func addProviderFlags(cmd *cobra.Command, o *modeOptions) {
 	isTranslation := cmd.Name() == "translate" || cmd.Name() == "focst"
 	if isTranslation {
 		modelDefault = openrouter.DefaultModel
+		f.StringVar(&o.preset, "preset", "", "Cloud preset: sol, luna or helium")
 	}
 	if isTranslation || cmd.Name() == "repair" {
 		f.StringVar(&o.geminiThinkingLevel, "thinking-level", "", "Thinking level (model-dependent): "+strings.Join(metadata.GeminiThinkingLevels(""), ", ")+" (empty uses the model default)")
@@ -208,7 +209,7 @@ func flagModes(name string) string {
 	switch name {
 	case "thinking-level":
 		return "gemini"
-	case "llama-base-url", "llama-server-mode", "llama-server-bin", "model-path", "llama-host", "llama-port", "ctx-size", "parallel", "threads", "cache-ram", "llama-arg", "keep-llama-server", "llama-load-timeout", "llama-log-file":
+	case "local-profile", "mtp-path", "llama-base-url", "llama-server-mode", "llama-server-bin", "model-path", "llama-host", "llama-port", "ctx-size", "parallel", "threads", "cache-ram", "llama-arg", "keep-llama-server", "llama-load-timeout", "llama-log-file":
 		return "local"
 	case "reasoning-effort":
 		return "openrouter/openai"
@@ -244,6 +245,37 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 	saved, _, err := userconfig.LoadDefault()
 	if err != nil {
 		return cfg, err
+	}
+	if o.preset != "" {
+		explicit := ""
+		if flagChanged(cmd, "mode") {
+			explicit = o.mode
+			if explicit == "" {
+				return cfg, fmt.Errorf("empty mode")
+			}
+		}
+		p, err := pipeline.ResolvePreset(o.preset, explicit)
+		if err != nil {
+			return cfg, err
+		}
+		saved.Mode = p.Provider
+		switch p.Provider {
+		case pipeline.ProviderOpenRouter:
+			saved.OpenRouter.Model = p.Model
+			saved.OpenRouter.ReasoningEffort = p.Effort
+			if flagChanged(cmd, "openrouter-reasoning-enabled") || flagChanged(cmd, "openrouter-reasoning-max-tokens") {
+				saved.OpenRouter.ReasoningEffort = ""
+			}
+		case pipeline.ProviderOpenAI:
+			saved.OpenAI.Model = p.Model
+			saved.OpenAI.ReasoningEffort = p.Effort
+		case pipeline.ProviderGemini:
+			saved.Gemini.Model = p.Model
+			saved.Gemini.ThinkingLevel = p.Effort
+		}
+	}
+	if o.llama.profile != "" && o.preset == "" {
+		saved.Mode = pipeline.ProviderLocal
 	}
 	mode := recorded
 	if mode == "" {
@@ -301,7 +333,13 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 			return cfg, err
 		}
 	case pipeline.ProviderLocal:
+		if o.llama.profile != "" {
+			return profileSettings(cmd, o)
+		}
 		cfg.Model = firstNonempty(saved.Local.Model, localllm.DefaultModel)
+		if saved.Local.Model == "" && o.llama.mode == "start" && !flagChanged(cmd, "llama-base-url") {
+			cfg.Model = "local-model"
+		}
 		if flagChanged(cmd, "model") {
 			cfg.Model = o.modelName
 		}

@@ -2,7 +2,9 @@ package recovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translator"
@@ -28,7 +30,9 @@ func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, res
 
 	currentOutput, parseErr := srt.Load(resolvedOutputPath)
 	outputReason := ""
-	if parseErr != nil {
+	if errors.Is(parseErr, os.ErrNotExist) && log.TotalChunks > 0 && len(log.FailedChunks) == log.TotalChunks {
+		// Cancellation before the first success leaves no partial output to reuse.
+	} else if parseErr != nil {
 		outputReason = fmt.Sprintf("output parse failed: %v", parseErr)
 	} else if len(currentOutput) != len(segments) {
 		outputReason = fmt.Sprintf("segment count mismatch: expected %d, got %d", len(segments), len(currentOutput))

@@ -20,6 +20,7 @@ var (
 
 type repairOptions struct {
 	modeOptions
+	namesPath          string
 	forceRepair        bool
 	translationTimeout time.Duration
 	debug              bool
@@ -41,6 +42,7 @@ func newRepairCmd() *cobra.Command {
 	}
 
 	cmd.SetUsageTemplate(subcommandUsageTemplate)
+	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Original names file for a session with an in-memory dictionary")
 	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Ignore existing output and re-translate all chunks")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
@@ -57,16 +59,27 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 		logLevel = logger.LevelDebug
 	}
 	logger.Init(logLevel, nil)
-	log, err := recovery.LoadSessionLog(logPath)
+	log, hash, err := recovery.LoadSessionLogWithHash(logPath)
 	if err != nil {
 		return err
 	}
 	if err := log.Validate(); err != nil {
 		return err
 	}
+	opts.llama.repairMaxTokens, opts.llama.repairConcurrency = log.MaxTokens, log.Concurrency
 	cfg, err := modeSettings(cmd, &opts.modeOptions, log.Provider)
 	if err != nil {
 		return err
+	}
+	cfg.RecoveryHash = hash
+	if opts.namesPath != "" {
+		if log.NamesID == "" || log.NamesPath != "" {
+			return fmt.Errorf("--names requires a session with an in-memory dictionary")
+		}
+		cfg.NamesMapping, err = loadNamesMapping(opts.namesPath, log.SourceLang, log.TargetLang)
+		if err != nil {
+			return err
+		}
 	}
 	if err := authorize(&cfg, &opts.modeOptions); err != nil {
 		return err
