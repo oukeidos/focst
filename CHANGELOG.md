@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Simplified the project name to FoCST in the GUI, CLI and README.
+
 - GUI settings now save automatically and close with Esc or the window close button. Profile edits, dictionary edits and API keys retain explicit save controls.
 
 - Redesigned GUI settings, added OpenRouter name extraction and chunk, retry and timeout controls, and separated New translation from Resume after stopping.

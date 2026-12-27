@@ -29,7 +29,7 @@ func newRootCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "focst",
-		Short: "Format Constrained Subtitle Translator",
+		Short: "Translate subtitle files",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				if hasAnyFlagSet(cmd) {
@@ -72,7 +72,6 @@ func newRootCmd() *cobra.Command {
 	cmd.InitDefaultCompletionCmd()
 	for _, sub := range cmd.Commands() {
 		if sub.Name() == "completion" {
-			sub.Short = "focst — Format Constrained Subtitle Translator"
 			sub.SetUsageTemplate(subcommandUsageTemplate)
 			break
 		}

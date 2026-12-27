@@ -1,4 +1,4 @@
-# FoCST: Format Constrained Subtitle Translator 
+# FoCST
 
 FoCST translates subtitles in a desktop GUI or from the command line.
 Both default to OpenRouter on a fresh installation. You can also use Google

@@ -22,7 +22,7 @@ func buildAboutTab(w fyne.Window) fyne.CanvasObject {
 		text.Selectable = true
 		return container.NewBorder(nil, nil, bold(label), text)
 	}
-	aboutSection := stack(12, container.NewHBox(logo(54), stack(0, heading("FoCST"), widget.NewLabel("Format Constrained Subtitle Translator"))),
+	aboutSection := stack(12, container.NewHBox(logo(54), container.NewCenter(heading("FoCST"))),
 		widget.NewSeparator(), row("Version", version.Version), row("Commit", version.Commit), row("Build date", version.BuildDate), row("Copyright", "© 2026 oukeidos"))
 	viewLicenseBtn := widget.NewButton("License", func() {
 		text := licenses.LicenseText()

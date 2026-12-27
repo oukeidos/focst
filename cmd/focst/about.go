@@ -9,10 +9,10 @@ import (
 func newAboutCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "about",
-		Short: "Show a short description and link",
+		Short: "Show the project name and link",
 		Run: func(cmd *cobra.Command, args []string) {
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, "focst — Format Constrained Subtitle Translator")
+			fmt.Fprintln(out, "FoCST")
 			fmt.Fprintln(out, "https://github.com/oukeidos/focst")
 		},
 	}
