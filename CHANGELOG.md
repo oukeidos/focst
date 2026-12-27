@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Replaced the cloud Custom slot with New preset… in Settings. New presets start with a blank model ID. The quick menu lists built-in and named presets only.
+
 - Added named cloud presets with automatic saving, duplication, renaming, deletion and quick switching in the GUI. The CLI can load them with `--preset`.
 
 - Protected newer subtitles during recovery, added explicit reuse of edited partial files, and kept partial progress, residue checks and reports across resumes.

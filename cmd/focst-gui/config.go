@@ -112,8 +112,7 @@ func (a *focstApp) saveConfig() {
 	prefs := fyne.CurrentApp().Preferences()
 	prefs.SetString("SourceLang", a.config.SourceLang)
 	prefs.SetString("TargetLang", a.config.TargetLang)
-	data, _ := json.Marshal(a.config.Selection)
-	prefs.SetString("TranslationSelection", string(data))
+	a.config.Selection.save(prefs)
 	a.refreshIdle()
 	prefs.SetString("LastDict", a.config.LastDict)
 
@@ -131,25 +130,37 @@ func (a *focstApp) saveConfig() {
 type cloudChoice = pipeline.CloudChoice
 
 type selection struct {
-	Local         bool
-	Profile       string
-	CloudName     string
-	Cloud, Custom cloudChoice
+	Local     bool
+	Profile   string
+	CloudName string
+	Cloud     cloudChoice
+}
+
+func (s selection) save(p fyne.Preferences) {
+	data, _ := json.Marshal(s)
+	p.SetString("TranslationSelection", string(data))
 }
 
 func loadSelection(p fyne.Preferences) selection {
-	var s selection
-	if raw := p.String("TranslationSelection"); raw != "" && json.Unmarshal([]byte(raw), &s) == nil && s.Cloud.Model != "" {
+	var stored struct {
+		selection
+		Custom *cloudChoice // Only present in preferences with the retired slot.
+	}
+	if raw := p.String("TranslationSelection"); raw != "" && json.Unmarshal([]byte(raw), &stored) == nil && stored.Cloud.Model != "" {
+		s := stored.selection
+		// Retire the old Google selection copied into both fields by migration.
+		// Keep explicitly edited settings and named presets, even for the same model.
+		if stored.Custom != nil && s.CloudName == "" && s.Cloud == *stored.Custom && s.Cloud == legacyGoogleChoice(p) {
+			s.Cloud = pipeline.CloudPresets()[0].Choice()
+		}
 		// Older preferences did not record whether the level came from a preset.
 		if !strings.Contains(raw, `"PresetLevel"`) {
-			for _, choice := range []*cloudChoice{&s.Cloud, &s.Custom} {
-				for _, pr := range pipeline.CloudPresets() {
-					if resolved, err := pipeline.ResolvePreset(pr.ID, choice.Provider); err == nil {
-						legacy := resolved.Choice()
-						legacy.PresetLevel = false
-						if legacy == *choice {
-							choice.PresetLevel = true
-						}
+			for _, pr := range pipeline.CloudPresets() {
+				if resolved, err := pipeline.ResolvePreset(pr.ID, s.Cloud.Provider); err == nil {
+					legacy := resolved.Choice()
+					legacy.PresetLevel = false
+					if legacy == s.Cloud {
+						s.Cloud.PresetLevel = true
 					}
 				}
 			}
@@ -163,20 +174,27 @@ func loadSelection(p fyne.Preferences) selection {
 				s.CloudName = ""
 			}
 		}
+		if stored.Custom != nil {
+			s.save(p)
+		}
 		return s
 	}
-	s = selection{Cloud: pipeline.CloudPresets()[0].Choice()}
-	// Preserve a previously configured direct Google route and its exact model.
+	if old := legacyGoogleChoice(p); old.Model != "" {
+		return selection{Cloud: old}
+	}
+	return selection{Cloud: pipeline.CloudPresets()[0].Choice()}
+}
+
+func legacyGoogleChoice(p fyne.Preferences) cloudChoice {
 	if old := p.String("Model"); old != "" {
 		n, _ := pipeline.ClampConcurrency(p.IntWithFallback("Concurrency", 7))
 		level := p.String("ThinkingLevel")
 		if metadata.ValidateGeminiThinkingLevel(old, level) != nil {
 			level = ""
 		}
-		s.Cloud = cloudChoice{Provider: pipeline.ProviderGemini, Model: old, Level: level, Concurrency: n, MaxTokens: pipeline.DefaultCloudMaxTokens, PromptCPL: p.Bool("PromptCPL")}
-		s.Custom = s.Cloud
+		return cloudChoice{Provider: pipeline.ProviderGemini, Model: old, Level: level, Concurrency: n, MaxTokens: pipeline.DefaultCloudMaxTokens, PromptCPL: p.Bool("PromptCPL")}
 	}
-	return s
+	return cloudChoice{}
 }
 
 func (s selection) config() (pipeline.Config, error) {

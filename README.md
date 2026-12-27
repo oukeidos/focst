@@ -77,8 +77,9 @@ the model's line breaks, including any extra lines. Local translation also
 checks the copied source text against the input, including line breaks.
 
 The GUI and CLI remember their own selections. They share named cloud presets, local profiles and
-OS keychain entries for each provider. Existing GUI users keep their saved
-Google model and compatible thinking level.
+OS keychain entries for each provider. When an older Google setup matches both
+the retired Custom slot and the unnamed cloud selection, FoCST resets that
+cloud selection to Sol High. Named presets and local profiles are preserved.
 
 Name extraction is a separate web search. **Names → Extract** lets you choose
 OpenRouter or OpenAI independently of translation. New GUI installations start
@@ -139,9 +140,9 @@ Invalid edits keep the last valid values. Local profile edits, dictionary change
 and API key changes have their own save actions. Changes do not alter a running job.
 
 - Click the model name to choose a preset or saved local profile. Use the gear to open **Settings → Translation**.
-- For a cloud model, choose **Custom**, select the provider and type its **Model ID**. You can also edit the model field directly. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
-- Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. The most recent custom selection stays in the quick menu. Changes apply to the next job.
-- Choose **Save as…** to copy the current cloud settings into a named preset. Each preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Built-in presets and the previous **Custom** slot remain available.
+- To create a cloud preset, choose **New preset…** in the **Preset** menu, enter a name, choose the provider and enter the **Model ID**. Select **Create** to activate it. New presets start with OpenRouter selected, model-default reasoning, 7 concurrent requests, 32,768 output tokens and the character limit off. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
+- Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. Editing a built-in preset directly leaves the original intact and shows **No preset**. Use **Save as…** to keep these changes in the quick menu. Changes apply to the next job.
+- Choose **Save as…** to copy the current cloud settings into a named preset. Each preset remembers the provider, model ID, reasoning level, concurrency, output limit and character limit toggle. Edits to a named preset save automatically. To keep two variants, choose **Save as…** before editing. **Rename** and **Delete** affect only the selected named preset. Deleting the active preset selects Sol High.
 - For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or choose **External server** and enter the server URL and model ID. Choose **Save profile** to create or update a profile. Choosing a saved profile activates it immediately. See [Local server](#local-server).
 - Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. Changing the language pair clears the active dictionary without deleting its file.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.

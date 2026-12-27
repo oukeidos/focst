@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,28 +54,28 @@ func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 		view := a.cloudEditor(panel)
 		fields := widgets[*settingSelect](view)
 		preset := fields[0]
-		preset.SetSelected("Custom")
+		if slices.Contains(preset.Options, "Custom") {
+			t.Fatal("retired slot still in menu")
+		}
 		fields[1].SetSelected(tc.provider)
 		model := widgets[*settingEntry](view)[0]
 		model.SetText(tc.id)
 		fields[2].SetSelected(tc.level)
 		model.OnSubmitted(model.Text)
-		if s.Cloud.Provider != tc.service || s.Cloud.Model != tc.id || s.Cloud != s.Custom {
+		if s.Cloud.Provider != tc.service || s.Cloud.Model != tc.id || preset.Selected != "" || s.CloudName != "" {
 			t.Fatal(s)
 		}
-		original := s.Cloud
+		if saved := loadSelection(p); saved != *s {
+			t.Fatal(saved)
+		}
 		preset.SetSelected("GPT-6 Luna")
 		if s.Cloud.Model != "openai/gpt-6-luna" {
 			t.Fatal(s)
 		}
 
 		saved := loadSelection(p)
-		if saved.Custom != original || saved.Cloud != s.Cloud {
+		if saved.Cloud != s.Cloud || strings.Contains(p.String("TranslationSelection"), "\"Custom\"") {
 			t.Fatal(saved)
-		}
-		preset.SetSelected("Custom")
-		if s.Cloud != original {
-			t.Fatal(s)
 		}
 	}
 }
@@ -167,8 +169,7 @@ func TestNamedCloudPresets(t *testing.T) {
 	w := app.NewWindow("Settings")
 	w.Resize(fyne.NewSize(640, 600))
 	p := &settingsPanel{window: w}
-	scratch := cloudChoice{Provider: "gemini", Model: "gemini-helium", Level: "low", Concurrency: 3, MaxTokens: 4000}
-	s := selection{Profile: "My local profile", Cloud: pipeline.CloudPresets()[0].Choice(), Custom: scratch}
+	s := selection{Profile: "My local profile", Cloud: pipeline.CloudPresets()[0].Choice()}
 	a := &focstApp{config: AppConfig{Selection: s, TargetLang: "ko"}}
 	view := a.cloudEditor(p)
 	w.SetContent(view)
@@ -203,7 +204,7 @@ func TestNamedCloudPresets(t *testing.T) {
 	want2 := want
 	want2.Level, want2.Concurrency = "xhigh", 8
 	read := loadSelection(app.Preferences())
-	if read.Cloud != want2 || read.CloudName != "Sol 정밀" || read.Custom != scratch || read.Profile != s.Profile {
+	if read.Cloud != want2 || read.CloudName != "Sol 정밀" || read.Profile != s.Profile {
 		t.Fatal(read)
 	}
 	edit[1].SetText("0")
@@ -234,7 +235,114 @@ func TestNamedCloudPresets(t *testing.T) {
 	press(t, view, "Delete")
 	press(t, w.Canvas().Overlays().Top().(*widget.PopUp).Content, "Delete")
 	stored, err := pipeline.LoadSavedPresets()
-	if err != nil || len(stored) != 1 || stored["Sol fast"] != want || a.config.Selection.Cloud != scratch || a.config.Selection.CloudName != "" {
+	if err != nil || len(stored) != 1 || stored["Sol fast"] != want || a.config.Selection.Cloud != s.Cloud || a.config.Selection.CloudName != "" {
 		t.Fatal(stored, err, a.config.Selection)
+	}
+}
+
+func TestRetireMigratedCloudSlot(t *testing.T) {
+	p := guiFixture(t).Preferences()
+	p.SetString("Model", "gemini-4-carbon")
+	old := legacyGoogleChoice(p)
+	save := func(active cloudChoice, name string) {
+		raw, err := json.Marshal(map[string]any{"Profile": "Gemma", "Local": true, "Cloud": active, "CloudName": name, "Custom": old})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SetString("TranslationSelection", string(raw))
+	}
+	save(old, "")
+	got := loadSelection(p)
+	if got.Cloud != pipeline.CloudPresets()[0].Choice() || !got.Local || got.Profile != "Gemma" {
+		t.Fatal(got)
+	}
+	if strings.Contains(p.String("TranslationSelection"), "\"Custom\"") || loadSelection(p) != got {
+		t.Fatal("retired slot survived migration")
+	}
+	a := &focstApp{config: AppConfig{Selection: got}}
+	items, err := a.quickItems()
+	if err != nil || len(items) != len(pipeline.CloudPresets()) {
+		t.Fatal(items, err)
+	}
+	edited := old
+	edited.Concurrency = 3
+	save(edited, "")
+	if got := loadSelection(p); got.Cloud != edited {
+		t.Fatal(got)
+	}
+	saved := pipeline.SavedPresets{}
+	if err := saved.Change("", "Carbon", old); err != nil {
+		t.Fatal(err)
+	}
+	save(old, "Carbon")
+	if got := loadSelection(p); got.Cloud != old || got.CloudName != "Carbon" {
+		t.Fatal(got)
+	}
+}
+
+func TestNewCloudPresetDialog(t *testing.T) {
+	app := guiFixture(t)
+	w := app.NewWindow("Settings")
+	w.Resize(fyne.NewSize(700, 620))
+	panel := &settingsPanel{window: w}
+	original := pipeline.CloudPresets()[2].Choice()
+	original.Concurrency, original.PromptCPL = 2, true
+	original.MaxTokens = 4567
+	saved := pipeline.SavedPresets{}
+	if err := saved.Change("", "Original", original); err != nil {
+		t.Fatal(err)
+	}
+	initial := selection{CloudName: "Original", Cloud: original}
+	a := &focstApp{config: AppConfig{Selection: initial, TargetLang: "ko"}}
+	view := a.cloudEditor(panel)
+	w.SetContent(view)
+	w.Show()
+	preset := widgets[*settingSelect](view)[0]
+	open := func() *widget.PopUp {
+		t.Helper()
+		preset.SetSelected("New preset…")
+		pop, ok := w.Canvas().Overlays().Top().(*widget.PopUp)
+		if !ok {
+			t.Fatal("no creation dialog")
+		}
+		return pop
+	}
+	press(t, open().Content, "Cancel")
+	if a.config.Selection != initial || preset.Selected != "Original" {
+		t.Fatal(a.config.Selection, preset.Selected)
+	}
+	for _, tc := range []struct{ route, service, model string }{
+		{"OpenRouter", "openrouter", "vendor/model"},
+		{"OpenAI", "openai", "gpt-6-luna"},
+		{"Google", "gemini", "gemini-helium"},
+	} {
+		pop := open()
+		form := widgets[*widget.Form](pop.Content)[0]
+		name := form.Items[0].Widget.(*widget.Entry)
+		route := form.Items[1].Widget.(*widget.Select)
+		model := form.Items[2].Widget.(*widget.Entry)
+		if name.Text != "" || route.Selected != "OpenRouter" || model.Text != "" {
+			t.Fatal("inherited old values")
+		}
+		name.SetText("Original")
+		if name.Validate() == nil {
+			t.Fatal("duplicate accepted")
+		}
+		name.SetText(tc.route + " test")
+		route.SetSelected(tc.route)
+		if model.Validate() == nil {
+			t.Fatal("missing model accepted")
+		}
+		model.SetText(tc.model)
+		press(t, pop.Content, "Create")
+		want := cloudChoice{Provider: tc.service, Model: tc.model, Concurrency: 7, MaxTokens: pipeline.DefaultCloudMaxTokens}
+		got := loadSelection(app.Preferences())
+		if got.Cloud != want || got.CloudName != name.Text || preset.Selected != name.Text {
+			t.Fatal(got, preset.Selected)
+		}
+	}
+	actual, err := pipeline.LoadSavedPresets()
+	if err != nil || len(actual) != 4 || actual["Original"] != original {
+		t.Fatal(actual, err)
 	}
 }

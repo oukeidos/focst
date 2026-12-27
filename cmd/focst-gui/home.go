@@ -197,13 +197,6 @@ func (a *focstApp) quickItems() ([]*fyne.MenuItem, error) {
 		s.CloudName, s.Cloud = name, saved[name]
 		choose(shorten(name, 25)+" · "+providerName(s.Cloud.Provider), s)
 	}
-	if current.Custom.Model != "" && !slices.ContainsFunc(pipeline.CloudPresets(), func(p pipeline.CloudPreset) bool { return current.Custom == p.Choice() }) {
-		s := current
-		s.Local = false
-		s.CloudName = ""
-		s.Cloud = s.Custom
-		choose(shorten(s.Cloud.Model, 19)+" · "+providerName(s.Cloud.Provider), s)
-	}
 	profiles, err := llamaserver.LoadProfiles()
 	if err != nil {
 		return nil, err
