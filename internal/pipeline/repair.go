@@ -286,6 +286,9 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 	if !cfg.RepairOverrides["translation-timeout"] {
 		cfg.TranslationTimeout = r.TranslationTimeout
 	}
+	if cfg.TranslationTimeout < 0 {
+		return cfg, fmt.Errorf("translation timeout must be zero or greater")
+	}
 	cfg.TranslationRetryAttempts = r.RetryAttempts
 	cfg.TranslationRetryBaseBackoff = r.RetryBaseBackoff
 	cfg.TranslationRetryMaxBackoff = r.RetryMaxBackoff

@@ -173,7 +173,7 @@ func (c *Client) Translate(ctx context.Context, request translation.RequestData)
 		return nil, apperrors.Transient(fmt.Errorf("OpenRouter request failed: %w", err))
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, classifyTranslationHTTPError(resp, respBody)
+		return nil, apperrors.HTTP(resp.StatusCode, resp.Header, "", fmt.Errorf("OpenRouter status=%s body=%s", resp.Status, respBody))
 	}
 
 	var completion chatCompletionResponse
@@ -420,41 +420,3 @@ func (c *Client) jsonResponseFormat(name string, schema map[string]any) *respons
 	return &responseFormat{Type: "json_schema", JSONSchema: &jsonSchemaResponseFormat{Name: name, Strict: true, Schema: schema}}
 }
 func (c *Client) textResponseFormat() *responseFormat { return nil }
-func classifyTranslationHTTPError(resp *http.Response, body []byte) error {
-	err := fmt.Errorf("OpenRouter status=%s body=%s", resp.Status, string(body))
-	retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return apperrors.Auth(err)
-	case http.StatusTooManyRequests:
-		return apperrors.RateLimitAfter(err, retryAfter)
-	case http.StatusRequestTimeout:
-		return apperrors.TransientAfter(err, retryAfter)
-	}
-	if resp.StatusCode >= http.StatusInternalServerError {
-		return apperrors.TransientAfter(err, retryAfter)
-	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		return apperrors.BadRequest(err)
-	}
-	return apperrors.Validation(err)
-}
-
-func parseRetryAfter(value string, now time.Time) time.Duration {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0
-	}
-	if seconds, err := time.ParseDuration(value + "s"); err == nil {
-		if seconds > 0 {
-			return seconds
-		}
-		return 0
-	}
-	if when, err := http.ParseTime(value); err == nil {
-		if delay := when.Sub(now); delay > 0 {
-			return delay
-		}
-	}
-	return 0
-}

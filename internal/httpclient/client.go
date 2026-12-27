@@ -55,6 +55,14 @@ func GetDefaultClient() *http.Client {
 	return defaultClient
 }
 
+// ForTranslation retains the configured transport but leaves the deadline to
+// the chunk translator. Never change the shared client used by other operations.
+func ForTranslation() *http.Client {
+	c := *GetDefaultClient()
+	c.Timeout = 0
+	return &c
+}
+
 // SetDefaultClientForTesting overrides the singleton client for tests.
 // It returns a restore function to reset the previous client.
 func SetDefaultClientForTesting(client *http.Client) func() {

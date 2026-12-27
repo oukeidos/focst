@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/recovery"
@@ -500,5 +501,31 @@ func TestTranslationPresetAndCustomSelection(t *testing.T) {
 		if cfg.Provider == "local" && (cfg.LlamaServer.Mode == "external") != strings.Contains(tc.args, "--llama-base-url") {
 			t.Fatal(cfg.LlamaServer)
 		}
+	}
+}
+
+func TestTranslationLimitsAvailableInAllModes(t *testing.T) {
+	isolateCLI(t)
+	for _, mode := range []string{"openrouter", "gemini", "openai", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			cmd := newRootCmd()
+			var opts translateOptions
+			cmd.ResetFlags()
+			addTranslateFlags(cmd, &opts)
+			if err := cmd.ParseFlags([]string{"--mode", mode, "--translation-timeout=120s", "--translation-retry-attempts=4"}); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+			if err != nil || cfg.Provider != mode || opts.translationTimeout != 2*time.Minute || opts.translationRetryAttempts != 4 {
+				t.Fatal(cfg.Provider, err)
+			}
+			repair := newRepairCmd()
+			if err := repair.ParseFlags([]string{"--translation-timeout=0"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkFlags(repair, mode); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -97,7 +97,7 @@ func TestPanelAutoSaveAndAdvanced(t *testing.T) {
 	}
 	p.selectPage("Advanced")
 	fields := widgets[*settingEntry](p.content)
-	if !strings.Contains(fields[4].PlaceHolder, "5") {
+	if !strings.Contains(fields[4].PlaceHolder, "3") {
 		t.Fatal("missing automatic attempts")
 	}
 	for i, s := range []string{"80", "0", "81", "90", "4", "95"} {
@@ -115,7 +115,7 @@ func TestPanelAutoSaveAndAdvanced(t *testing.T) {
 	p.selectPage("Translation")
 	cloud[1].SetSelected("OpenAI")
 	p.selectPage("Advanced")
-	if !fields[5].Disabled() || !strings.Contains(fields[4].PlaceHolder, "3") {
+	if fields[5].Disabled() || fields[5].Text != "95" || !strings.Contains(fields[4].PlaceHolder, "3") {
 		t.Fatal("direct provider options")
 	}
 	p.selectPage("Translation")
@@ -136,7 +136,7 @@ func TestPanelAutoSaveAndAdvanced(t *testing.T) {
 		if cfg.ChunkSize != 80 || cfg.ContextSize != 0 || !cfg.SentenceAwareChunks || cfg.MinChunkSize != 70 || cfg.MaxChunkSize != 90 || cfg.TranslationRetryAttempts != 4 {
 			t.Fatal(c)
 		}
-		if (cfg.TranslationTimeout == 95*time.Second) != (service == "openrouter" || service == "local") {
+		if cfg.TranslationTimeout != 95*time.Second {
 			t.Fatal(cfg.TranslationTimeout)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/language"
@@ -116,5 +117,54 @@ func TestRetryPolicy_TransientRetries(t *testing.T) {
 	}
 	if client.calls != 3 {
 		t.Fatalf("expected 3 attempts for transient errors, got %d", client.calls)
+	}
+}
+
+func TestRetryDeadlineAndCancellation(t *testing.T) {
+	policy := DefaultRetryPolicy()
+	policy.Jitter = 0
+	ctx := context.Background()
+	deadline := apperrors.Transient(context.DeadlineExceeded)
+	if ok, delay := retryDecision(ctx, deadline, 1, policy); !ok || delay != 2*time.Second {
+		t.Fatal(ok, delay)
+	}
+	if ok, delay := retryDecision(ctx, deadline, 2, policy); !ok || delay != 4*time.Second {
+		t.Fatal(ok, delay)
+	}
+	if ok, _ := retryDecision(ctx, deadline, 3, policy); ok {
+		t.Fatal("exceeded attempt limit")
+	}
+	if ok, _ := retryDecision(ctx, apperrors.Transient(context.Canceled), 1, policy); ok {
+		t.Fatal("retry after cancellation")
+	}
+	for _, expired := range []bool{false, true} {
+		var job context.Context
+		var cancel context.CancelFunc
+		if expired {
+			job, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		} else {
+			job, cancel = context.WithCancel(ctx)
+		}
+		cancel()
+		if ok, _ := retryDecision(job, deadline, 1, policy); ok {
+			t.Fatal("retried a stopped job")
+		}
+	}
+	policy.MaxAttempts = 200
+	policy.Jitter = 2 * time.Second
+	if ok, delay := retryDecision(ctx, deadline, 120, policy); !ok || delay != time.Minute {
+		t.Fatal("uncapped backoff", delay)
+	}
+}
+
+func TestRequestTimeoutDoesNotOutliveParent(t *testing.T) {
+	client := &sequenceClient{responses: []sequenceResponse{{err: errors.New("unexpected call")}}}
+	tr := &Translator{client: client}
+	tr.SetRequestTimeout(time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := tr.translateAttempt(ctx, translation.RequestData{})
+	if !errors.Is(err, context.Canceled) || client.calls != 0 {
+		t.Fatal("issued a request after cancellation")
 	}
 }

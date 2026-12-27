@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Unified translation retries and timeouts across all four modes. New jobs default to three attempts per chunk with no timeout. An expired request can retry, while canceling the job stops retries.
+
 - Simplified the project name to FoCST in the GUI, CLI and README.
 
 - GUI settings now save automatically and close with Esc or the window close button. Profile edits, dictionary edits and API keys retain explicit save controls.

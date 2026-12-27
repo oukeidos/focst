@@ -129,6 +129,7 @@ type Translator struct {
 	usage             translation.UsageMetadata
 	usageMu           sync.Mutex
 	retryPolicy       RetryPolicy
+	requestTimeout    time.Duration
 	namesMapping      map[string]string
 	srcLang           language.Language
 	tgtLang           language.Language
@@ -146,18 +147,9 @@ type RetryPolicy struct {
 func DefaultRetryPolicy() RetryPolicy {
 	return RetryPolicy{
 		MaxAttempts: 3,
-		BaseBackoff: 1 * time.Second,
-		MaxBackoff:  20 * time.Second,
-		Jitter:      1 * time.Second,
-	}
-}
-
-func OpenRouterRetryPolicy() RetryPolicy {
-	return RetryPolicy{
-		MaxAttempts: 5,
 		BaseBackoff: 2 * time.Second,
 		MaxBackoff:  60 * time.Second,
-		Jitter:      2 * time.Second,
+		Jitter:      1 * time.Second,
 	}
 }
 
@@ -208,6 +200,28 @@ func NewTextTranslator(client translation.Translator, chunkSize, contextSize, co
 }
 
 func (t *Translator) SetPromptCPL(enabled bool) { t.promptCPL = enabled }
+
+// SetRequestTimeout limits each attempt, not queueing, backoff or the entire job.
+func (t *Translator) SetRequestTimeout(timeout time.Duration) {
+	t.requestTimeout = timeout
+}
+
+func (t *Translator) translateAttempt(ctx context.Context, req translation.RequestData) (*translation.ResponseData, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if t.requestTimeout <= 0 {
+		return t.client.Translate(ctx, req)
+	}
+	attempt, cancel := context.WithTimeout(ctx, t.requestTimeout)
+	defer cancel()
+	resp, err := t.client.Translate(attempt, req)
+	if err != nil && ctx.Err() == nil && attempt.Err() == context.DeadlineExceeded {
+		// SDKs can wrap an expired attempt as cancellation or a generic transport error.
+		return resp, apperrors.New(apperrors.KindTransient, "Translation request timed out.", context.DeadlineExceeded)
+	}
+	return resp, err
+}
 
 func (t *Translator) SetRetryPolicy(policy RetryPolicy) {
 	t.retryPolicy = policy.Normalize()
@@ -407,7 +421,7 @@ func (t *Translator) translateEngine(ctx context.Context, segments []srt.Segment
 
 					req := t.prepareRequest(chunk)
 					attemptStarted := time.Now()
-					resp, err = t.client.Translate(runCtx, req)
+					resp, err = t.translateAttempt(runCtx, req)
 					if resp == nil && err == nil {
 						err = apperrors.Validation(fmt.Errorf("empty translation response"))
 					}
@@ -720,27 +734,26 @@ func retryDecision(ctx context.Context, err error, attempt int, policy RetryPoli
 	if attempt >= policy.MaxAttempts {
 		return false, 0
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	// A job deadline is final. A single attempt can time out while the job is still live.
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return false, 0
 	}
-	if !apperrors.IsRetryable(err) {
+	if !apperrors.IsRetryable(err) && !errors.Is(err, context.DeadlineExceeded) {
 		return false, 0
 	}
-	backoff := policy.BaseBackoff << (attempt - 1)
-	if apperrors.IsRateLimit(err) {
-		backoff = backoff * 2
+
+	// Saturate before doubling, even for large user-supplied attempt counts.
+	delay := policy.BaseBackoff
+	for n := 1; n < attempt && delay < policy.MaxBackoff; n++ {
+		delay += min(delay, policy.MaxBackoff-delay)
 	}
-	if retryAfter, ok := apperrors.RetryAfter(err); ok && retryAfter > backoff {
-		backoff = retryAfter
+	if after, ok := apperrors.RetryAfter(err); ok {
+		delay = min(policy.MaxBackoff, max(delay, after))
 	}
-	if backoff > policy.MaxBackoff {
-		backoff = policy.MaxBackoff
-	}
-	var jitter time.Duration
 	if policy.Jitter > 0 {
-		jitter = time.Duration(rand.Int63n(int64(policy.Jitter)))
+		delay += min(time.Duration(rand.Int63n(int64(policy.Jitter))), policy.MaxBackoff-delay)
 	}
-	return true, backoff + jitter
+	return true, delay
 }
 
 func newRateLimiter(qps int) (<-chan time.Time, func()) {

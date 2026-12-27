@@ -95,8 +95,8 @@ func TestTranslateGenAIWire(t *testing.T) {
 				if req.Header.Get("x-goog-api-key") != "test-key" {
 					t.Error("API key missing")
 				}
-				if _, ok := req.Context().Deadline(); !ok {
-					t.Error("missing request deadline")
+				if _, ok := req.Context().Deadline(); ok {
+					t.Error("unexpected fixed deadline on an unlimited request")
 				}
 				var body struct {
 					Contents          []*genai.Content             `json:"contents"`

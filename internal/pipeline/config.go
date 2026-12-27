@@ -41,7 +41,7 @@ type Config struct {
 	ReasoningEffort              string
 	OpenRouterReasoningMaxTokens int
 	// TranslationTimeout is the per-request timeout for translation calls.
-	// A zero value disables the HTTP client timeout for slow local models.
+	// Zero disables the per-attempt deadline in every mode.
 	TranslationTimeout time.Duration
 	// Translation retry policy applies only to main translation chunk calls.
 	TranslationRetryAttempts    int
@@ -178,19 +178,16 @@ func (c Config) Normalize() (Config, []string) {
 		}
 	}
 	retryPolicy := translator.DefaultRetryPolicy()
-	if c.Provider == ProviderOpenRouter {
-		retryPolicy = translator.OpenRouterRetryPolicy()
-	}
-	if c.TranslationRetryAttempts <= 0 {
+	if c.TranslationRetryAttempts == 0 {
 		c.TranslationRetryAttempts = retryPolicy.MaxAttempts
 	}
-	if c.TranslationRetryBaseBackoff <= 0 {
+	if c.TranslationRetryBaseBackoff == 0 {
 		c.TranslationRetryBaseBackoff = retryPolicy.BaseBackoff
 	}
-	if c.TranslationRetryMaxBackoff <= 0 {
+	if c.TranslationRetryMaxBackoff == 0 {
 		c.TranslationRetryMaxBackoff = retryPolicy.MaxBackoff
 	}
-	if c.TranslationRetryJitter <= 0 {
+	if c.TranslationRetryJitter == 0 {
 		c.TranslationRetryJitter = retryPolicy.Jitter
 	}
 	if c.GlossaryRuns <= 0 {

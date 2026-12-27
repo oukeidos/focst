@@ -29,7 +29,7 @@ func NewClient(ctx context.Context, apiKey, modelName, thinkingLevel string) (*C
 	client, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:     apiKey,
 		Backend:    genai.BackendGeminiAPI,
-		HTTPClient: httpclient.GetDefaultClient(),
+		HTTPClient: httpclient.ForTranslation(),
 		// The translator owns retries and rate-limit backoff.
 		HTTPOptions: genai.HTTPOptions{RetryOptions: &genai.HTTPRetryOptions{Attempts: genai.Ptr(int32(1))}},
 	})
@@ -64,9 +64,6 @@ func (c *Client) SetMaxTokens(n int) { c.config.MaxOutputTokens = int32(n) }
 
 // Translate sends a request to Gemini and returns the translated data.
 func (c *Client) Translate(ctx context.Context, request translation.RequestData) (*translation.ResponseData, error) {
-	// Preserve cancellation and bound the whole request, including SDK work.
-	ctx, cancel := context.WithTimeout(ctx, httpclient.DefaultTimeout)
-	defer cancel()
 	requestJSON, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)

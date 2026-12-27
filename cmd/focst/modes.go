@@ -215,7 +215,7 @@ func flagModes(name string) string {
 		return "openrouter/openai"
 	case "prompt-cpl":
 		return "openrouter/gemini/openai"
-	case "translation-timeout", "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
+	case "auto-glossary", "save-glossary", "glossary-file", "repair-residue", "residue-scripts", "save-residue-candidates", "residue-report":
 		return "openrouter/local"
 	case "allow-env", "env-only":
 		return "gemini/openrouter/openai"

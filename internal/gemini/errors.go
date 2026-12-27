@@ -17,26 +17,23 @@ func classifyGeminiError(err error) error {
 
 	var gerr genai.APIError
 	if errors.As(err, &gerr) {
+		msg := fmt.Sprintf("Gemini API error (%d).", gerr.Code)
 		switch gerr.Code {
-		case 400, 404:
-			if gerr.Code == 404 {
-				return apperrors.New(apperrors.KindBadRequest, "Gemini model not found or no access (404).", wrapped)
-			}
-			return apperrors.New(apperrors.KindBadRequest, "Gemini request rejected (400).", wrapped)
+		case 400:
+			msg = "Gemini request rejected (400)."
+		case 404:
+			msg = "Gemini model not found or no access (404)."
 		case 401, 403:
-			return apperrors.New(apperrors.KindAuth, fmt.Sprintf("Gemini authentication/authorization failed (%d).", gerr.Code), wrapped)
+			msg = fmt.Sprintf("Gemini authentication/authorization failed (%d).", gerr.Code)
 		case 429:
-			return apperrors.New(apperrors.KindRateLimit, "Gemini rate limit exceeded (429). Please try again later.", wrapped)
-		case 500, 503, 504:
-			return apperrors.New(apperrors.KindTransient, fmt.Sprintf("Gemini service temporary error (%d). Please retry.", gerr.Code), wrapped)
+			msg = "Gemini rate limit exceeded (429). Please try again later."
 		default:
 			if gerr.Code >= 500 {
-				return apperrors.New(apperrors.KindTransient, fmt.Sprintf("Gemini service temporary error (%d). Please retry.", gerr.Code), wrapped)
+				msg = fmt.Sprintf("Gemini service temporary error (%d). Please retry.", gerr.Code)
 			}
-			return apperrors.New(apperrors.KindBadRequest, fmt.Sprintf("Gemini API error (%d).", gerr.Code), wrapped)
 		}
+		return apperrors.HTTP(gerr.Code, nil, msg, wrapped)
 	}
-
 	// Non-HTTP transport/runtime failures (DNS, socket, timeout, etc.)
 	// should be retried because they are usually transient.
 	return apperrors.New(apperrors.KindTransient, "Gemini request failed due to a temporary network/runtime error.", wrapped)

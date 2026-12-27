@@ -111,16 +111,18 @@ func (e errorDetails) codeString() string {
 }
 
 type Client struct {
-	apiKey  string
-	model   string
-	baseURL string
+	httpClient *http.Client
+	apiKey     string
+	model      string
+	baseURL    string
 }
 
 func NewClient(apiKey, model string) *Client {
 	return &Client{
-		apiKey:  apiKey,
-		model:   model,
-		baseURL: "https://api.openai.com/v1",
+		httpClient: httpclient.GetDefaultClient(),
+		apiKey:     apiKey,
+		model:      model,
+		baseURL:    "https://api.openai.com/v1",
 	}
 }
 
@@ -146,8 +148,7 @@ func (c *Client) Generate(ctx context.Context, req RequestData) (*ResponseData, 
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
 
-	client := httpclient.GetDefaultClient()
-	body, resp, err := httpclient.DoAndRead(client, httpReq)
+	body, resp, err := httpclient.DoAndRead(c.httpClient, httpReq)
 	if err != nil {
 		return nil, apperrors.New(
 			apperrors.KindTransient,
@@ -158,7 +159,7 @@ func (c *Client) Generate(ctx context.Context, req RequestData) (*ResponseData, 
 
 	if resp.StatusCode != http.StatusOK {
 		details := parseErrorDetails(body)
-		return nil, classifyOpenAIError(resp.StatusCode, resp.Status, details)
+		return nil, classifyOpenAIError(resp, details)
 	}
 
 	var result ResponseData
@@ -190,50 +191,28 @@ func parseErrorDetails(body []byte) errorDetails {
 	return envelope.Error
 }
 
-func classifyOpenAIError(statusCode int, status string, details errorDetails) error {
+func classifyOpenAIError(resp *http.Response, details errorDetails) error {
+	statusCode, status := resp.StatusCode, resp.Status
 	code := details.codeString()
 	cause := fmt.Errorf("openai status=%s type=%s code=%s message=%s", status, details.Type, code, details.Message)
 
+	msg := fmt.Sprintf("OpenAI API error (%d): %s", statusCode, status)
 	switch statusCode {
 	case http.StatusTooManyRequests:
-		return apperrors.New(
-			apperrors.KindRateLimit,
-			"OpenAI API rate limit exceeded (429): please try again later.",
-			cause,
-		)
+		msg = "OpenAI API rate limit exceeded (429): please try again later."
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return apperrors.New(
-			apperrors.KindAuth,
-			fmt.Sprintf("OpenAI API authentication/authorization failed (%d): please verify your API key and permissions.", statusCode),
-			cause,
-		)
+		msg = fmt.Sprintf("OpenAI API authentication/authorization failed (%d): please verify your API key and permissions.", statusCode)
 	case http.StatusNotFound:
+		msg = "OpenAI resource not found (404)."
 		if isOpenAIModelNotFound(details) {
-			return apperrors.New(
-				apperrors.KindBadRequest,
-				"The model does not exist or you do not have access to it.",
-				cause,
-			)
+			msg = "The model does not exist or you do not have access to it."
 		}
-		return apperrors.New(
-			apperrors.KindBadRequest,
-			"OpenAI resource not found (404).",
-			cause,
-		)
 	default:
 		if statusCode >= 500 {
-			return apperrors.New(
-				apperrors.KindTransient,
-				fmt.Sprintf("OpenAI server error (%d): please try again later.", statusCode),
-				cause,
-			)
+			msg = fmt.Sprintf("OpenAI server error (%d): please try again later.", statusCode)
 		}
-		return apperrors.New(
-			apperrors.KindBadRequest,
-			fmt.Sprintf("OpenAI API error (%d): %s", statusCode, status),
-			cause,
-		)
 	}
+	return apperrors.HTTP(statusCode, resp.Header, msg, cause)
 }
 
 func isOpenAIModelNotFound(details errorDetails) bool {

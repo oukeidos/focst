@@ -113,15 +113,15 @@ func segments(values []string, initial string, onChange func(string)) *switcher 
 }
 
 type settingsPanel struct {
-	window                                                       fyne.Window
-	namesDirty                                                   bool
-	content                                                      *fyne.Container
-	pages                                                        map[string]fyne.CanvasObject
-	nav                                                          *switcher
-	groups                                                       []*autoFields
-	localDirty                                                   bool
-	updateNames                                                  func()
-	updateLayout, updateRequests, refreshKeys, refreshAppearance func()
+	window                                       fyne.Window
+	namesDirty                                   bool
+	content                                      *fyne.Container
+	pages                                        map[string]fyne.CanvasObject
+	nav                                          *switcher
+	groups                                       []*autoFields
+	localDirty                                   bool
+	updateNames                                  func()
+	updateLayout, refreshKeys, refreshAppearance func()
 }
 
 func (p *settingsPanel) selectPage(name string) { p.nav.selectValue(name) }
@@ -132,9 +132,6 @@ func (p *settingsPanel) show(name string) {
 	}
 	if name == "API keys" {
 		p.refreshKeys()
-	}
-	if name == "Advanced" {
-		p.updateRequests()
 	}
 	if name == "Translation" {
 		p.updateLayout()

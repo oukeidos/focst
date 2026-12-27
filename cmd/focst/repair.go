@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/logger"
-	"github.com/oukeidos/focst/internal/openrouter"
+
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/recovery"
 	"github.com/oukeidos/focst/internal/translator"
@@ -44,7 +44,7 @@ func newRepairCmd() *cobra.Command {
 	cmd.SetUsageTemplate(subcommandUsageTemplate)
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Original names file for a session with an in-memory dictionary")
 	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Ignore existing output and re-translate all chunks")
-	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
+	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", 0, "Override the saved per-attempt timeout (e.g. 120s, 0 disables)")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
 	addProviderFlags(cmd, &opts.modeOptions)
 	return cmd

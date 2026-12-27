@@ -114,3 +114,11 @@ func TestSetDefaultClientForTesting(t *testing.T) {
 		t.Fatalf("Expected overridden default client")
 	}
 }
+
+func TestTranslationClientUsesCallerDeadline(t *testing.T) {
+	shared := GetDefaultClient()
+	c := ForTranslation()
+	if c == shared || c.Timeout != 0 || c.Transport != shared.Transport || shared.Timeout != DefaultTimeout {
+		t.Fatal("translation must share the transport without inheriting or changing the default timeout")
+	}
+}

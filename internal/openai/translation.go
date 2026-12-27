@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/oukeidos/focst/internal/apperrors"
+	"github.com/oukeidos/focst/internal/httpclient"
 	"github.com/oukeidos/focst/internal/translation"
 )
 
@@ -18,7 +19,9 @@ type TranslationClient struct {
 }
 
 func NewTranslationClient(apiKey, model, effort string, maxTokens int) *TranslationClient {
-	return &TranslationClient{client: NewClient(apiKey, model), effort: effort, maxTokens: maxTokens}
+	client := NewClient(apiKey, model)
+	client.httpClient = httpclient.ForTranslation()
+	return &TranslationClient{client: client, effort: effort, maxTokens: maxTokens}
 }
 
 func (c *TranslationClient) SetSystemInstruction(prompt string) { c.prompt = prompt }

@@ -80,11 +80,11 @@ func newTranslateCmd() *cobra.Command {
 
 func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", 0, "Maximum generated tokens per request (32768 cloud, 8192 local)")
-	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", openrouter.DefaultTranslationTimeout, "Timeout per translation request; 0 disables the timeout")
-	cmd.Flags().IntVar(&opts.translationRetryAttempts, "translation-retry-attempts", 0, "Maximum attempts per main translation chunk; 0 uses provider default")
-	cmd.Flags().DurationVar(&opts.translationRetryBaseBackoff, "translation-retry-base-delay", 0, "Base delay for main translation chunk retries; 0 uses provider default")
-	cmd.Flags().DurationVar(&opts.translationRetryMaxBackoff, "translation-retry-max-delay", 0, "Maximum delay for main translation chunk retries; 0 uses provider default")
-	cmd.Flags().DurationVar(&opts.translationRetryJitter, "translation-retry-jitter", 0, "Maximum jitter for main translation chunk retries; 0 uses provider default")
+	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", 0, "Timeout per translation attempt (e.g. 120s, 0 disables)")
+	cmd.Flags().IntVar(&opts.translationRetryAttempts, "translation-retry-attempts", 0, "Maximum attempts per chunk including the first (0 uses 3)")
+	cmd.Flags().DurationVar(&opts.translationRetryBaseBackoff, "translation-retry-base-delay", 0, "Base retry delay for translation (0 uses 2s)")
+	cmd.Flags().DurationVar(&opts.translationRetryMaxBackoff, "translation-retry-max-delay", 0, "Maximum retry delay for translation (0 uses 60s)")
+	cmd.Flags().DurationVar(&opts.translationRetryJitter, "translation-retry-jitter", 0, "Maximum jitter for translation retries (0 uses 1s)")
 	cmd.Flags().IntVar(&opts.chunkSize, "chunk-size", 100, "Number of segments per chunk")
 	cmd.Flags().IntVar(&opts.contextSize, "context-size", 5, "Number of context segments before/after")
 	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 7, "Concurrent requests (1-20, 7 for cloud, 1 for local)")

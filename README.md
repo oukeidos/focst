@@ -171,7 +171,7 @@ Use **Stop & save** during translation. Once saved, choose **Resume** or drop th
 ### Advanced Tab
 
 - Set the target chunk size (1–200 cues) and context on each side (0–20). Sentence-aware mode adjusts boundaries offline. Empty minimum and maximum fields use the target minus and plus 10, bounded to 1–200. Turn it off for fixed chunks.
-- Set the maximum attempts per translation request, including the first attempt. Leave it empty for the provider default. OpenRouter and Local support a timeout in seconds. Empty or zero disables the timeout.
+- **Max attempts per chunk** includes the first request. Leave it empty for 3 attempts or enter 1 to disable retries. **Request timeout** applies to each attempt in all four modes. Enter seconds or leave it empty (or zero) for no time limit.
 - Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab immediately.
 
 ### Output and Overwrite Policy
@@ -313,6 +313,8 @@ systems differ. Review the results, especially for names.
 - `--source`, `--target`: language codes (default `ja` -> `ko`). Use `focst list` to find codes.
 - `--model`: model ID or alias for the selected mode (Gemini default `gemini-4-hydrogen`).
 - `--chunk-size`, `--context-size`, `--concurrency`: performance and context tuning.
+- `--translation-timeout 120s` sets a fresh two-minute deadline on each attempt. The default is `0` (off) in all modes.
+- `--translation-retry-attempts 3` allows up to three total attempts per translation chunk. The default is 3, including the initial request.
 - `--max-tokens` sets the output budget per request (32,768 for cloud and 8,192 for local).
 - `--prompt-cpl` asks cloud models to follow the target language's character limit per line. Long lines alone never trigger a retry or truncation.
 - `--reasoning-effort` selects the effort for OpenRouter or direct OpenAI.
@@ -323,6 +325,19 @@ systems differ. Review the results, especially for names.
 - `--log-file`: append JSONL logs to a file.
 
 For full options, run `focst --help` or `focst <command> --help`.
+
+### Translation retries
+
+OpenRouter, OpenAI, Google and Local retry request timeouts, network failures,
+HTTP 408, 429 and 5xx responses, and invalid translation output. Cancellation,
+authentication failures and other rejected requests such as HTTP 400 and 404
+stop the job. Timed-out requests may still incur provider charges.
+
+The retry delay starts at 2 seconds and doubles after each failure. A longer
+`Retry-After` delay is used when available. FoCST adds up to one second of
+random jitter and caps the total delay at 60 seconds. Use
+`--translation-retry-base-delay`, `--translation-retry-max-delay` and
+`--translation-retry-jitter` to customize these durations.
 
 ### Safety Guards and Limits
 
@@ -338,7 +353,7 @@ For full options, run `focst --help` or `focst <command> --help`.
   - `basename_recovery.json`
   - `basename_recovery_0.json` to `_9.json`
   - `basename_recovery_<UUID>.json`
-- `focst repair <session_log.json>` retries only failed chunks.
+- `focst repair <session_log.json>` retries only failed chunks using the recorded timeout and retry settings. An explicit `--translation-timeout` overrides the saved timeout for repair.
 - Keep relative paths to the input, output, dictionary and glossary intact. If a generated glossary was unsaved, a temporary `*.glossary.json` beside the log is needed for repair and is removed on success.
 - Both front ends restore the recorded mode, model, chunk plan and request settings. Credentials and the endpoint come from the current runtime. Re-supply custom local endpoint or launch options when repairing.
 - This release uses v8 logs. Resume v4–v7 jobs with the version that created them or start a fresh translation. FoCST leaves unsupported logs untouched. The GUI and CLI accept v8 logs from all four modes. If a GUI job used an in-memory name mapping, select the same dictionary in the GUI or use `focst repair SESSION.json --names DICTIONARY.json`.

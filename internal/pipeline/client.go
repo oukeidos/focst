@@ -96,6 +96,7 @@ func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language)
 	}
 	tr.SetSourceEchoRequired(cfg.RequireSourceEcho())
 	tr.SetPromptCPL(cfg.PromptCPL)
+	tr.SetRequestTimeout(cfg.TranslationTimeout)
 	tr.SetRetryPolicy(translator.RetryPolicy{MaxAttempts: cfg.TranslationRetryAttempts, BaseBackoff: cfg.TranslationRetryBaseBackoff, MaxBackoff: cfg.TranslationRetryMaxBackoff, Jitter: cfg.TranslationRetryJitter})
 	return tr, helpers, closeClient, nil
 }

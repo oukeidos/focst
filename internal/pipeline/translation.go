@@ -196,9 +196,8 @@ func RunTranslation(ctx context.Context, cfg Config) (TranslationResult, error) 
 		attrs = append(attrs, "gemini_thinking_level", level)
 	case ProviderOpenAI:
 		attrs = append(attrs, "reasoning_effort", cfg.ReasoningEffort)
-	default:
-		attrs = append(attrs, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout))
 	}
+	attrs = append(attrs, "translation_timeout", timeoutLogValue(cfg.TranslationTimeout), "max_attempts", cfg.TranslationRetryAttempts)
 	attrs = append(attrs, "sentence_aware_chunks", cfg.SentenceAwareChunks, "chunk_boundary_planner", cfg.ChunkBoundaryPlanner, "min_chunk_size", cfg.MinChunkSize, "max_chunk_size", cfg.MaxChunkSize)
 	if cfg.Provider == ProviderOpenRouter {
 		attrs = append(attrs, "openrouter_reasoning_enabled", optionalBoolLogValue(cfg.OpenRouterReasoningEnabled),

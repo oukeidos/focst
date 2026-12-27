@@ -13,6 +13,7 @@ import (
 
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/translator"
 )
 
 func (c *AppConfig) loadOptions(p fyne.Preferences) {
@@ -42,10 +43,6 @@ func (c AppConfig) saveOptions(p fyne.Preferences) {
 	p.SetString("NamesModel", c.NamesModel)
 }
 
-func supportsTimeout(provider string) bool {
-	return provider == pipeline.ProviderOpenRouter || provider == pipeline.ProviderLocal
-}
-
 func (c AppConfig) applyAdvanced(cfg *pipeline.Config) {
 	cfg.ChunkSize, cfg.ContextSize = c.ChunkSize, c.ContextSize
 	cfg.SentenceAwareChunks = !c.FixedChunks
@@ -53,9 +50,7 @@ func (c AppConfig) applyAdvanced(cfg *pipeline.Config) {
 		cfg.MinChunkSize, cfg.MaxChunkSize = c.MinCues, c.MaxCues
 	}
 	cfg.TranslationRetryAttempts = c.Attempts
-	if supportsTimeout(cfg.Provider) {
-		cfg.TranslationTimeout = time.Duration(c.TimeoutSeconds) * time.Second
-	}
+	cfg.TranslationTimeout = time.Duration(c.TimeoutSeconds) * time.Second
 }
 
 func number(label, text string, lo, hi int, optional bool) (int, error) {
@@ -134,30 +129,8 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 	}
 	aware.OnChanged(aware.Checked)
 	target.OnChanged, lo.OnChanged, hi.OnChanged = refresh, refresh, refresh
-	savedTimeout := timeout.Text
-	p.updateRequests = func() {
-		// Hiding a timeout for an unsupported provider must not erase it.
-		changed := timeout.OnChanged
-		timeout.OnChanged = nil
-		defer func() { timeout.OnChanged = changed }()
-		provider := c.Selection.Cloud.Provider
-		if c.Selection.Local {
-			provider = pipeline.ProviderLocal
-		}
-		cfg, _ := (pipeline.Config{Provider: provider}).Normalize()
-		attempts.SetPlaceHolder(fmt.Sprintf("Auto · %d for %s", cfg.TranslationRetryAttempts, providerName(provider)))
-		if supportsTimeout(provider) {
-			timeout.Enable()
-			timeout.SetPlaceHolder("Off")
-			timeout.SetText(savedTimeout)
-		} else {
-			timeout.Disable()
-			timeout.SetPlaceHolder("Unavailable for " + providerName(provider))
-			timeout.SetText("")
-		}
-	}
-	// Keep the user's unsubmitted timeout when visiting another page or provider.
-	timeout.OnChanged = func(s string) { savedTimeout = s }
+	attempts.SetPlaceHolder(fmt.Sprintf("Auto · %d", translator.DefaultRetryPolicy().MaxAttempts))
+	timeout.SetPlaceHolder("Off")
 	processing := func(label string, off, noRules bool) (*settingCheck, *settingCheck) {
 		rules := check("Language rules", nil)
 		parent := check(label, func(on bool) {
@@ -199,11 +172,7 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 	}
 	bindNumber := func(label string, e *settingEntry, dest *int, low, high int, optional bool) *autoFields {
 		return p.auto(func() error {
-			text := e.Text
-			if e == timeout {
-				text = savedTimeout
-			}
-			n, err := number(label, text, low, high, optional)
+			n, err := number(label, e.Text, low, high, optional)
 			if err != nil {
 				return err
 			}
@@ -215,7 +184,7 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 		}, e)
 	}
 	ctx := bindNumber("Context cues", context, &c.ContextSize, 0, maxContextSizeGUI, false)
-	tries := bindNumber("Max attempts", attempts, &c.Attempts, 1, math.MaxInt32, true)
+	tries := bindNumber("Max attempts per chunk", attempts, &c.Attempts, 1, math.MaxInt32, true)
 	seconds := bindNumber("Timeout", timeout, &c.TimeoutSeconds, 0, math.MaxInt32, true)
 	saveProcessing := func() {
 		c.NoPreprocess, c.NoLangPreprocess = !pre.Checked, !preLang.Checked
@@ -242,7 +211,6 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 		for _, e := range []*settingEntry{lo, hi, attempts, timeout} {
 			e.SetText("")
 		}
-		savedTimeout = ""
 		c.MinCues, c.MaxCues, c.TimeoutSeconds = 0, 0, 0
 		for _, v := range []*settingCheck{aware, pre, preLang, post, postLang} {
 			v.SetChecked(true)
@@ -257,7 +225,7 @@ func (a *focstApp) advancedTab(p *settingsPanel) fyne.CanvasObject {
 	body := stack(6, container.NewBorder(nil, nil, bold("Chunking"), aware),
 		columns(labeled("Target cues per chunk", target), labeled("Context cues per side", context)),
 		columns(labeled("Minimum cues", lo), labeled("Maximum cues", hi)), hint, ctx.message, widget.NewSeparator(), bold("Translation requests"),
-		columns(labeled("Max attempts", attempts), labeled("Timeout · seconds", timeout)), tries.message, seconds.message, widget.NewSeparator(), bold("Subtitle processing"),
+		columns(labeled("Max attempts per chunk", attempts), labeled("Request timeout · seconds", timeout)), tries.message, seconds.message, caption("Attempts include the first request. The timeout restarts on each attempt."), widget.NewSeparator(), bold("Subtitle processing"),
 		columns(stack(0, pre, inset(0, 0, 22, 0, preLang)), stack(0, post, inset(0, 0, 22, 0, postLang))))
 	return page("Advanced", reset, container.NewVScroll(body), nil)
 }
