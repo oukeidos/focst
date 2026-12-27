@@ -83,8 +83,8 @@ func addGlossaryExtractFlags(cmd *cobra.Command, opts *glossaryOptions) {
 	cmd.Flags().IntVar(&opts.minChunkSize, "min-chunk-size", 0, "Minimum target chunk size for sentence-aware planning (default: chunk-size - 10)")
 	cmd.Flags().IntVar(&opts.maxChunkSize, "max-chunk-size", 0, "Maximum target chunk size for sentence-aware planning (default: chunk-size + 10)")
 	cmd.Flags().StringVar(&opts.chunkBoundaryPlanner, "chunk-boundary-planner", pipeline.ChunkBoundaryPlannerDeterministic, "Boundary planner: deterministic or off")
-	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code (default: ja)")
-	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code (default: ko)")
+	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code or English name (see focst list)")
+	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code or English name (see focst list)")
 	cmd.Flags().IntVar(&opts.runs, "glossary-runs", 3, "Use windowed extraction with this many runs per window")
 	cmd.Flags().IntVar(&opts.windowChunks, "glossary-window-chunks", 3, "Use windowed extraction with this many chunks per window")
 	cmd.Flags().StringVar(&opts.artifactsDir, "glossary-artifacts", "", "Use windowed extraction and save debug artifacts here")
@@ -97,6 +97,9 @@ func addGlossaryExtractFlags(cmd *cobra.Command, opts *glossaryOptions) {
 }
 
 func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions) error {
+	if err := resolveLanguages(&opts.sourceLangCode, &opts.targetLangCode, false); err != nil {
+		return err
+	}
 	if err := validateSubtitleExtension("input", args[0]); err != nil {
 		return err
 	}

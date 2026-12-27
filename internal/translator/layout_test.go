@@ -27,7 +27,7 @@ func TestLayoutAndContext(t *testing.T) {
 				out.SourceText = "君は？\n私？"
 			}
 			c := &stubClient{Response: &translation.ResponseData{Translations: []translation.TranslatedSegment{out}}}
-			tr, err := NewTextTranslator(c, 1, 1, 1, language.Languages["ja"], language.Languages["ko"])
+			tr, err := NewTextTranslator(c, 1, 1, 1, language.ByCode("ja"), language.ByCode("ko"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -57,5 +57,46 @@ func TestLayoutAndContext(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAdaptationInstruction(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		for _, pair := range [][2]string{{"ja", "ko"}, {"zh", "zh-Hant"}, {"zh-Hant", "zh-Hans"}, {"en-US", "en-GB"}} {
+			a, b, err := language.Pair(pair[0], pair[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr, err := NewTextTranslator(&stubClient{}, 1, 0, 1, a, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr.SetSourceEchoRequired(local)
+			prompt := tr.baseSystemPrompt()
+			if pair[0] != "en-US" {
+				expected := GetSystemPromptWithoutSourceEcho(a.Name, b.Name)
+				if local {
+					expected = TextSystemPrompt(a.Name, b.Name)
+				}
+				if prompt != expected {
+					t.Errorf("changed prompt for %v", pair)
+				}
+				continue
+			}
+			if strings.Contains(prompt, "do not include the") || !strings.Contains(prompt, "Keep already correct text unchanged") || strings.Contains(prompt, "first copy the exact target") != local {
+				t.Fatal(prompt)
+			}
+			src := []srt.Segment{{ID: 1, Lines: []string{"Hello!"}}}
+			r := &translation.ResponseData{Translations: []translation.TranslatedSegment{{ID: 1, Text: "Hello!"}}}
+			if local {
+				if _, err := tr.mergeResults(src, r); err == nil {
+					t.Error("missing echo accepted")
+				}
+				r.Translations[0].SourceText = "Hello!"
+			}
+			if _, err := tr.mergeResults(src, r); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

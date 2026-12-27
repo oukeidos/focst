@@ -28,7 +28,7 @@ func NewOpenRouterClient(cfg Config) *openrouter.Client {
 
 func requestSettings(cfg Config) *recovery.RequestSettings {
 	return &recovery.RequestSettings{
-		PromptVersion: recovery.PromptVersion(cfg.Provider, cfg.PromptCPL),
+		PromptVersion: recovery.PromptVersionForPair(cfg.Provider, cfg.PromptCPL, cfg.SourceLang, cfg.TargetLang),
 		LocalProfile:  cfg.LlamaServer.Profile, LocalSettings: localSummary(cfg),
 		GeminiThinkingLevel: cfg.GeminiThinkingLevel,
 		Reasoning:           cfg.OpenRouterReasoningOptions(),

@@ -39,8 +39,8 @@ func TestRepairAcceptsNarrowResidueFix(t *testing.T) {
 		{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:02,000", Lines: []string{"오늘 になって 말했다"}},
 	}
 	artifact, err := Detect(source, target, DetectOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 		ScriptSpec:     "hiragana",
 	})
 	if err != nil {
@@ -48,8 +48,8 @@ func TestRepairAcceptsNarrowResidueFix(t *testing.T) {
 	}
 	client := &fakeRepairClient{content: `{"id":1,"source_text":"今日は になって 話した","text":"오늘이 되어서 말했다"}`}
 	result, err := Repair(context.Background(), client, source, target, artifact, RepairOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 	})
 	if err != nil {
 		t.Fatalf("Repair failed: %v", err)
@@ -79,8 +79,8 @@ func TestRepairRejectsProtectedRenderingLoss(t *testing.T) {
 		{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:02,000", Lines: []string{"아리 가 になって 말했다"}},
 	}
 	artifact, err := Detect(source, target, DetectOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 		ScriptSpec:     "hiragana",
 	})
 	if err != nil {
@@ -88,8 +88,8 @@ func TestRepairRejectsProtectedRenderingLoss(t *testing.T) {
 	}
 	client := &fakeRepairClient{content: `{"id":1,"source_text":"アリ が になって と言った","text":"그가 되어서 말했다"}`}
 	result, err := Repair(context.Background(), client, source, target, artifact, RepairOptions{
-		SourceLanguage:      language.Languages["ja"],
-		TargetLanguage:      language.Languages["ko"],
+		SourceLanguage:      language.ByCode("ja"),
+		TargetLanguage:      language.ByCode("ko"),
 		ProtectedRenderings: map[string]string{"アリ": "아리"},
 	})
 	if err != nil {
@@ -115,16 +115,16 @@ func TestRepairRecordsRequestError(t *testing.T) {
 		{ID: 1, StartTime: "00:00:01,000", EndTime: "00:00:02,000", Lines: []string{"오늘 になって 말했다"}},
 	}
 	artifact, err := Detect(source, target, DetectOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 		ScriptSpec:     "hiragana",
 	})
 	if err != nil {
 		t.Fatalf("Detect failed: %v", err)
 	}
 	result, err := Repair(context.Background(), &fakeRepairClient{err: fmt.Errorf("temporary")}, source, target, artifact, RepairOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 	})
 	if err != nil {
 		t.Fatalf("Repair failed: %v", err)

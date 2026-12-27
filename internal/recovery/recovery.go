@@ -95,6 +95,16 @@ func PromptVersion(provider string, cpl bool) string {
 	return "C"
 }
 
+// PromptVersionForPair keeps the original C/D/L3 identifiers for all
+// pre-existing jobs. New adaptations use a distinct output instruction.
+func PromptVersionForPair(provider string, cpl bool, source, target string) string {
+	version := PromptVersion(provider, cpl)
+	if language.ByCode(source).Adaptation(language.ByCode(target)) != "" {
+		version += "-adapt1"
+	}
+	return version
+}
+
 // Validate checks if the session log is consistent and safe to resume.
 func (log *SessionLog) Validate() error {
 	if log.LogVersion != CurrentLogVersion {
@@ -123,7 +133,12 @@ func (log *SessionLog) Validate() error {
 	if log.RequestSettings.SourceEcho != (log.Provider == "local") || log.PromptCPL && log.Provider == "local" {
 		return fmt.Errorf("recovery layout does not match %s mode", log.Provider)
 	}
-	if version := log.RequestSettings.PromptVersion; version != "" && version != PromptVersion(log.Provider, log.PromptCPL) {
+	want := PromptVersionForPair(log.Provider, log.PromptCPL, log.SourceLang, log.TargetLang)
+	version := log.RequestSettings.PromptVersion
+	if version == "" {
+		version = PromptVersion(log.Provider, log.PromptCPL)
+	}
+	if version != want {
 		return fmt.Errorf("incompatible translation prompt %q", version)
 	}
 	if log.InputPath == "" {

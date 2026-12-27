@@ -2,9 +2,10 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/oukeidos/focst/internal/language"
+	"github.com/spf13/cobra"
 )
 
 func newListCmd() *cobra.Command {
@@ -15,7 +16,11 @@ func newListCmd() *cobra.Command {
 			langs := language.GetSupportedLanguages()
 			fmt.Fprintln(cmd.OutOrStdout(), "Supported Languages:")
 			for _, l := range langs {
-				fmt.Fprintf(cmd.OutOrStdout(), "  %-35s [%s]\n", l.Name, l.ID)
+				suffix := ""
+				if aliases := l.Aliases(); len(aliases) > 0 {
+					suffix = " (alias: " + strings.Join(aliases, ", ") + ")"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "  %-35s [%s]%s\n", l.Name, l.Code, suffix)
 			}
 		},
 	}

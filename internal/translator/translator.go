@@ -41,8 +41,19 @@ func normalizeLines(lines ...string) []string {
 
 const lineGuidance = "\n- Use one line for short subtitles. Use at most two lines per segment, breaking naturally or at a speaker change with a newline in 'text'."
 
+func outputRule(sourceName, targetName string, op language.Operation) string {
+	if op != "" {
+		return fmt.Sprintf("In 'text', apply only the changes needed for %s to %s. Keep already correct text unchanged and preserve names, tone, punctuation and line breaks where possible.", op, targetName)
+	}
+	return fmt.Sprintf("Write ONLY the %s translation; do not include the %s source text.", targetName, sourceName)
+}
+
 // TextSystemPrompt generates a language-specific system prompt.
 func TextSystemPrompt(sourceName, targetName string) string {
+	return localPrompt(sourceName, targetName, "")
+}
+
+func localPrompt(sourceName, targetName string, op language.Operation) string {
 	return fmt.Sprintf(`You are a professional %s to %s translator specializing in subtitles.
 Translate the provided %s subtitle segments into %s.
 
@@ -76,14 +87,18 @@ Translate the provided %s subtitle segments into %s.
 - Do not translate, summarize, continue, or copy any content that appears only in 'context_before' or 'context_after'.
 - Never let context-only names, numbers, places, events, or clauses enter the output text for target ids.
 - Follow **Standard Cinematic Subtitle Punctuation** for %s.
-- Write ONLY the %s translation; do not include the %s source text.
+- %s
 - Do NOT use "/" as a line-break substitute in subtitle text.`,
-		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName) + lineGuidance
+		sourceName, targetName, sourceName, targetName, targetName, outputRule(sourceName, targetName, op)) + lineGuidance
 }
 
 // GetSystemPromptWithoutSourceEcho generates a translation prompt whose response
 // contract omits the source_text echo field.
 func GetSystemPromptWithoutSourceEcho(sourceName, targetName string) string {
+	return cloudPrompt(sourceName, targetName, "")
+}
+
+func cloudPrompt(sourceName, targetName string, op language.Operation) string {
 	return fmt.Sprintf(`You are a professional %s to %s translator specializing in subtitles.
 Translate the provided %s subtitle segments into %s.
 
@@ -113,9 +128,9 @@ Translate the provided %s subtitle segments into %s.
 - Do not translate, summarize, continue, or copy any content that appears only in 'context_before' or 'context_after'.
 - Never let context-only names, numbers, places, events, or clauses enter the output text for target ids.
 - Follow **Standard Cinematic Subtitle Punctuation** for %s.
-- Write ONLY the %s translation; do not include the %s source text.
+- %s
 - Do NOT use "/" as a line-break substitute in subtitle text.`,
-		sourceName, targetName, sourceName, targetName, targetName, targetName, sourceName) + lineGuidance
+		sourceName, targetName, sourceName, targetName, targetName, outputRule(sourceName, targetName, op)) + lineGuidance
 }
 
 // Translator orchestrates the translation process.
@@ -289,10 +304,11 @@ type TranslationProgress struct {
 
 func (t *Translator) baseSystemPrompt() string {
 	var prompt string
+	op := t.srcLang.Adaptation(t.tgtLang)
 	if t.requireSourceEcho {
-		prompt = TextSystemPrompt(t.srcLang.Name, t.tgtLang.Name)
+		prompt = localPrompt(t.srcLang.PromptName(), t.tgtLang.PromptName(), op)
 	} else {
-		prompt = GetSystemPromptWithoutSourceEcho(t.srcLang.Name, t.tgtLang.Name)
+		prompt = cloudPrompt(t.srcLang.PromptName(), t.tgtLang.PromptName(), op)
 		if t.promptCPL {
 			prompt += fmt.Sprintf("\n- Keep each line to %d characters or fewer, including spaces.", t.tgtLang.DefaultCPL)
 		}

@@ -145,6 +145,13 @@ func (a *focstApp) startTranslation(input string) {
 		return
 	}
 	c := a.config
+	_, target, err := language.Pair(c.SourceLang, c.TargetLang)
+	if err != nil {
+		a.showSettingsWindow()
+		a.panel.selectPage("Languages")
+		dialog.ShowError(err, a.currentSettingsWin)
+		return
+	}
 	cfg, err := c.Selection.config()
 	if err != nil {
 		a.showSettingsWindow()
@@ -154,7 +161,7 @@ func (a *focstApp) startTranslation(input string) {
 		return
 	}
 	cfg.InputPath = input
-	cfg.OutputPath = srt.GenerateOutputPath(input, language.Languages[c.TargetLang].Code)
+	cfg.OutputPath = srt.GenerateOutputPath(input, target.Code)
 	cfg.SourceLang, cfg.TargetLang = c.SourceLang, c.TargetLang
 	c.applyAdvanced(&cfg)
 	if cfg.AutoGlossary && c.ReviewGlossary {

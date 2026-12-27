@@ -9,6 +9,7 @@ import (
 
 	"fyne.io/fyne/v2"
 
+	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/metadata"
@@ -48,8 +49,8 @@ const (
 func (a *focstApp) loadConfig() {
 	prefs := fyne.CurrentApp().Preferences()
 
-	a.config.SourceLang = prefs.StringWithFallback("SourceLang", "ja")
-	a.config.TargetLang = prefs.StringWithFallback("TargetLang", "ko")
+	a.config.SourceLang = language.CanonicalCode(prefs.StringWithFallback("SourceLang", "ja"))
+	a.config.TargetLang = language.CanonicalCode(prefs.StringWithFallback("TargetLang", "ko"))
 	a.config.Selection = loadSelection(prefs)
 	a.config.LastDict = prefs.String("LastDict")
 	a.config.NamesMapping = make(map[string]string)
@@ -98,7 +99,9 @@ func (a *focstApp) loadConfig() {
 		if targetCode == "" {
 			targetCode = a.config.TargetLang
 		}
-		if mapping, err := names.LoadMappingFile(path, sourceCode, targetCode); err == nil {
+		if !language.SameCode(sourceCode, a.config.SourceLang) || !language.SameCode(targetCode, a.config.TargetLang) {
+			a.config.LastDict = emptyDictionaryName
+		} else if mapping, err := names.LoadMappingFile(path, sourceCode, targetCode); err == nil {
 			a.config.NamesMapping = mapping
 		} else {
 			logger.Error("Failed to load dictionary", "path", path, "source", sourceCode, "target", targetCode, "error", err)
@@ -113,11 +116,13 @@ func (a *focstApp) loadConfig() {
 
 func (a *focstApp) saveConfig() {
 	prefs := fyne.CurrentApp().Preferences()
-	prefs.SetString("SourceLang", a.config.SourceLang)
-	prefs.SetString("TargetLang", a.config.TargetLang)
+	if src, dst, err := language.Pair(a.config.SourceLang, a.config.TargetLang); err == nil {
+		prefs.SetString("SourceLang", src.Code)
+		prefs.SetString("TargetLang", dst.Code)
+		prefs.SetString("LastDict", a.config.LastDict)
+	}
 	a.config.Selection.save(prefs)
 	a.refreshIdle()
-	prefs.SetString("LastDict", a.config.LastDict)
 
 	// Advanced
 	a.config.saveOptions(prefs)

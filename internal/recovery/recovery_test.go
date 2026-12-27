@@ -290,3 +290,36 @@ func TestOriginalVersion8(t *testing.T) {
 		t.Fatal("contradictory chunk states accepted")
 	}
 }
+
+func TestPairPromptCompatibility(t *testing.T) {
+	l, err := LoadSessionLog("testdata/v8.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"iw", "zh", "zh-Hant"} {
+		l.SourceLang = source
+		if err := l.Validate(); err != nil || l.SourceLang != source {
+			t.Fatal(source, err)
+		}
+	}
+	l.SourceLang, l.TargetLang = "zh", "zh-Hant"
+	if err := l.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	l.SourceLang, l.TargetLang = "en_US", "en-GB"
+	for _, v := range []string{"", "C", "D-adapt1", "C-adapt1"} {
+		l.RequestSettings.PromptVersion = v
+		if err := l.Validate(); (err == nil) != (v == "C-adapt1") {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+	for _, tc := range []struct {
+		provider string
+		cpl      bool
+		want     string
+	}{{"local", false, "L3-adapt1"}, {"gemini", true, "D-adapt1"}, {"openai", false, "C-adapt1"}} {
+		if got := PromptVersionForPair(tc.provider, tc.cpl, "pt", "PT_BR"); got != tc.want {
+			t.Error(got)
+		}
+	}
+}

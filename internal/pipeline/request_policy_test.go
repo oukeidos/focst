@@ -90,7 +90,7 @@ func TestTranslationRequestPolicy(t *testing.T) {
 			cfg.TranslationRetryBaseBackoff, cfg.TranslationRetryMaxBackoff, cfg.TranslationRetryJitter = time.Millisecond, time.Millisecond, 0
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			tr, _, cleanup, err := openTranslator(ctx, cfg, language.Languages["ja"], language.Languages["ko"])
+			tr, _, cleanup, err := openTranslator(ctx, cfg, language.ByCode("ja"), language.ByCode("ko"))
 			if err != nil {
 				t.Fatal(err)
 			}

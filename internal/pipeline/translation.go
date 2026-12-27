@@ -92,6 +92,12 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 		}
 	}
 
+	srcLang, tgtLang, err := language.Pair(cfg.SourceLang, cfg.TargetLang)
+	if err != nil {
+		return TranslationResult{}, err
+	}
+	cfg.SourceLang, cfg.TargetLang = srcLang.Code, tgtLang.Code
+
 	shouldOverwrite := cfg.Overwrite
 	outputExists := false
 	if _, err := os.Stat(cfg.OutputPath); err == nil {
@@ -106,9 +112,19 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 		logger.Info("Overwriting output file", "path", cfg.OutputPath)
 	}
 
-	segments, srcLang, tgtLang, err := loadPreprocessedSegments(cfg)
+	segments, err := loadPreprocessedSegments(cfg)
 	if err != nil {
 		return TranslationResult{}, err
+	}
+	var artifact glossary.Artifact
+	if !cfg.AutoGlossary && cfg.GlossaryPath != "" {
+		artifact, err = glossary.LoadArtifact(cfg.GlossaryPath)
+		if err != nil {
+			return TranslationResult{}, err
+		}
+		if err := artifact.CheckLanguages(srcLang.Code, tgtLang.Code); err != nil {
+			return TranslationResult{}, err
+		}
 	}
 	// 3. Initialize Client & Translator
 
@@ -118,7 +134,6 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 	}
 	defer closeClient()
 	tr.SetChunkPlanning(cfg.ChunkPlanOptions())
-	var artifact glossary.Artifact
 	effectiveGlossaryPath := cfg.GlossaryPath
 	var glossaryUsage translation.UsageMetadata
 	var glossaryStatus string
@@ -140,11 +155,6 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 				return TranslationResult{Usage: glossaryUsage}, err
 			}
 			effectiveGlossaryPath = cfg.SaveGlossaryPath
-		}
-	} else if cfg.GlossaryPath != "" {
-		artifact, err = glossary.LoadArtifact(cfg.GlossaryPath)
-		if err != nil {
-			return TranslationResult{}, err
 		}
 	}
 	var glossaryChecksum string
@@ -378,34 +388,21 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 	return result, nil
 }
 
-// loadPreprocessedSegments gives translation and glossary extraction the same
-// input normalization, language checks and segment numbering.
-func loadPreprocessedSegments(cfg Config) ([]srt.Segment, language.Language, language.Language, error) {
-	srcLang, ok := language.GetLanguage(cfg.SourceLang)
-	if !ok {
-		return nil, language.Language{}, language.Language{}, fmt.Errorf("unsupported source language: %s", cfg.SourceLang)
-	}
-	tgtLang, ok := language.GetLanguage(cfg.TargetLang)
-	if !ok {
-		return nil, language.Language{}, language.Language{}, fmt.Errorf("unsupported target language: %s", cfg.TargetLang)
-	}
-	if srcLang.Code == tgtLang.Code {
-		return nil, language.Language{}, language.Language{}, fmt.Errorf("source and target languages must be different (%s)", srcLang.Code)
-	}
-
+// Both callers validate and canonicalize the pair before overwrite checks.
+func loadPreprocessedSegments(cfg Config) ([]srt.Segment, error) {
 	// 2. Load and Preprocess
 	segments, err := srt.Load(cfg.InputPath)
 	if err != nil {
-		return nil, language.Language{}, language.Language{}, fmt.Errorf("failed to load subtitle file: %w", err)
+		return nil, fmt.Errorf("failed to load subtitle file: %w", err)
 	}
 	if err := srt.Validate(segments); err != nil {
-		return nil, language.Language{}, language.Language{}, fmt.Errorf("invalid subtitle file: %w", err)
+		return nil, fmt.Errorf("invalid subtitle file: %w", err)
 	}
 	logger.Info("Loaded and validated subtitles", "count", len(segments), "path", cfg.InputPath)
 
 	if !cfg.NoPreprocess {
 		var idMap []srt.IDMap
-		segments, idMap = srt.PreprocessForPathWithMappingOptions(segments, srcLang.Code, cfg.InputPath, !cfg.NoLangPreprocess)
+		segments, idMap = srt.PreprocessForPathWithMappingOptions(segments, cfg.SourceLang, cfg.InputPath, !cfg.NoLangPreprocess)
 		logger.Info("Preprocessing complete", "count", len(segments))
 		if cfg.LogPath != "" && len(idMap) > 0 {
 			if err := writeIDMap(cfg.LogPath, idMap); err != nil {
@@ -416,7 +413,7 @@ func loadPreprocessedSegments(cfg Config) ([]srt.Segment, language.Language, lan
 		logger.Info("Preprocessing skipped")
 	}
 
-	return segments, srcLang, tgtLang, nil
+	return segments, nil
 }
 
 func timeoutLogValue(timeout time.Duration) string {
@@ -519,7 +516,9 @@ func confirmGeneratedGlossaryOverwrite(cfg Config) error {
 
 // finishTranslation runs the same final passes for uninterrupted and resumed jobs.
 func finishTranslation(ctx context.Context, cfg Config, client residue.JSONCompleter, srcLang, tgtLang language.Language, segments, outSegments []srt.Segment, effectiveOutputPath string, finalMapping map[string]string) ([]srt.Segment, *CleanupResult, error) {
-	if !cfg.NoPostprocess {
+	// New adaptations retain the source timings and punctuation. Existing
+	// translations (including Simplified/Traditional) use the original path.
+	if !cfg.NoPostprocess && srcLang.Adaptation(tgtLang) == "" {
 		logger.Info("Performing post-processing")
 		outSegments = srt.PostprocessWithOptions(outSegments, tgtLang.Code, tgtLang.DefaultCPS, !cfg.NoLangPostprocess)
 	} else {

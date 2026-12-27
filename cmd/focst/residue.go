@@ -89,8 +89,8 @@ func newResidueRepairCmd() *cobra.Command {
 }
 
 func addResidueDetectFlags(cmd *cobra.Command, opts *residueOptions) {
-	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code (default: ja)")
-	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code (default: ko)")
+	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code or English name (see focst list)")
+	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code or English name (see focst list)")
 	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "", "Unicode scripts to scan, comma-separated, or auto")
 	cmd.Flags().StringVar(&opts.saveCandidatesPath, "save-residue-candidates", "", "Path to save detected residue candidates JSON")
 	cmd.Flags().StringVar(&opts.residueReportPath, "residue-report", "", "Path to save a residue Markdown report")
@@ -112,6 +112,9 @@ func addResidueRepairFlags(cmd *cobra.Command, opts *residueOptions) {
 }
 
 func runResidueDetect(cmd *cobra.Command, args []string, opts *residueOptions) error {
+	if err := resolveLanguages(&opts.sourceLangCode, &opts.targetLangCode, true); err != nil {
+		return err
+	}
 	if err := validateSubtitleExtension("source", args[0]); err != nil {
 		return err
 	}
@@ -145,6 +148,9 @@ func runResidueDetect(cmd *cobra.Command, args []string, opts *residueOptions) e
 }
 
 func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) error {
+	if err := resolveLanguages(&opts.sourceLangCode, &opts.targetLangCode, false); err != nil {
+		return err
+	}
 	if err := validateSubtitleExtension("source", args[0]); err != nil {
 		return err
 	}
@@ -246,17 +252,9 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 	}
 	defer closeClient()
 	started := time.Now()
-	srcLang, ok := language.GetLanguage(opts.sourceLangCode)
-	if !ok {
-		return fmt.Errorf("unsupported source language: %s", opts.sourceLangCode)
-	}
-	tgtLang, ok := language.GetLanguage(opts.targetLangCode)
-	if !ok {
-		return fmt.Errorf("unsupported target language: %s", opts.targetLangCode)
-	}
 	result, err := residue.Repair(ctx, client, sourceSegments, translatedSegments, artifact, residue.RepairOptions{
-		SourceLanguage:      srcLang,
-		TargetLanguage:      tgtLang,
+		SourceLanguage:      language.ByCode(opts.sourceLangCode),
+		TargetLanguage:      language.ByCode(opts.targetLangCode),
 		Model:               cfg.Model,
 		BaseURL:             cfg.BaseURL,
 		MaxTokens:           opts.maxTokens,
@@ -324,10 +322,17 @@ func loadOrDetectResidue(sourcePath, translatedPath string, opts *residueOptions
 			loadOpts.residueScripts = residue.AutoScripts
 		}
 	}
-	_, sourceSegments, translatedSegments, err := detectResidueFiles(sourcePath, translatedPath, &loadOpts)
+	fresh, sourceSegments, translatedSegments, err := detectResidueFiles(sourcePath, translatedPath, &loadOpts)
 	if err != nil {
 		return residue.Artifact{}, nil, nil, err
 	}
+	if !language.SameCode(artifact.SourceLanguage, fresh.SourceLanguage) || !language.SameCode(artifact.TargetLanguage, fresh.TargetLanguage) {
+		return residue.Artifact{}, nil, nil, fmt.Errorf("residue candidates use a different language pair")
+	}
+	if artifact.Input.SourceSegmentsChecksum != fresh.Input.SourceSegmentsChecksum || artifact.Input.TranslatedSegmentsChecksum != fresh.Input.TranslatedSegmentsChecksum {
+		return residue.Artifact{}, nil, nil, fmt.Errorf("residue candidates do not match the input subtitles")
+	}
+	artifact.SourceLanguage, artifact.TargetLanguage = fresh.SourceLanguage, fresh.TargetLanguage
 	return artifact, sourceSegments, translatedSegments, nil
 }
 
@@ -365,6 +370,9 @@ func loadResidueProtectedMappings(opts *residueOptions) (map[string]string, erro
 	if opts.glossaryFilePath != "" {
 		artifact, err := glossary.LoadArtifact(opts.glossaryFilePath)
 		if err != nil {
+			return nil, err
+		}
+		if err := artifact.CheckLanguages(opts.sourceLangCode, opts.targetLangCode); err != nil {
 			return nil, err
 		}
 		maps.Copy(protected, glossary.Mapping(artifact.Entries))

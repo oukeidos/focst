@@ -20,8 +20,8 @@ func TestDetectSelectedScriptResidue(t *testing.T) {
 		{ID: 3, StartTime: "00:00:05,000", EndTime: "00:00:06,000", Lines: []string{"2026년에 말했다"}},
 	}
 	artifact, err := Detect(source, target, DetectOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 		ScriptSpec:     "hiragana,katakana",
 	})
 	if err != nil {
@@ -49,8 +49,8 @@ func TestDetectAutoSelectsSourceDominantResidueScript(t *testing.T) {
 		{ID: 2, StartTime: "00:00:03,000", EndTime: "00:00:04,000", Lines: []string{"한국어 문장"}},
 	}
 	artifact, err := Detect(source, target, DetectOptions{
-		SourceLanguage: language.Languages["ja"],
-		TargetLanguage: language.Languages["ko"],
+		SourceLanguage: language.ByCode("ja"),
+		TargetLanguage: language.ByCode("ko"),
 		ScriptSpec:     AutoScripts,
 	})
 	if err != nil {

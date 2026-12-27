@@ -60,6 +60,9 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		return RepairResult{}, err
 	}
 
+	runtimeLog.SourceLang = language.CanonicalCode(runtimeLog.SourceLang)
+	runtimeLog.TargetLang = language.CanonicalCode(runtimeLog.TargetLang)
+	cfg.SourceLang, cfg.TargetLang = runtimeLog.SourceLang, runtimeLog.TargetLang
 	// Resolve output path relative to log file location.
 	resolvedOutputPath := recovery.ResolveOutputPath(cfg.LogPath, logFile.OutputPath)
 
@@ -88,7 +91,7 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		return RepairResult{}, fmt.Errorf("input file content mismatch: expected %s, got %s", logFile.InputHash, inputHash)
 	}
 	if !logFile.NoPreprocess {
-		segments = srt.PreprocessForPathWithOptions(segments, logFile.SourceLang, runtimeLog.InputPath, !logFile.NoLangPreprocess)
+		segments = srt.PreprocessForPathWithOptions(segments, runtimeLog.SourceLang, runtimeLog.InputPath, !logFile.NoLangPreprocess)
 	}
 	segmentsChecksum := srt.SegmentsChecksumHex(segments)
 	if segmentsChecksum != logFile.SegmentsChecksum {
@@ -135,6 +138,12 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		}
 		if logFile.GlossaryPromptVersion != "" && logFile.GlossaryPromptVersion != artifact.PromptVersion {
 			return RepairResult{}, fmt.Errorf("glossary version differs from saved session")
+		}
+		if pairErr := artifact.CheckLanguages(runtimeLog.SourceLang, runtimeLog.TargetLang); pairErr != nil {
+			if artifact.PromptVersion != glossary.PromptVersion {
+				return RepairResult{}, pairErr
+			}
+			logger.Warn("Resuming with the original verified windowed glossary", "detail", pairErr)
 		}
 		logger.Info("Loaded glossary", "count", len(artifact.Entries), "path", runtimeLog.GlossaryPath)
 	}

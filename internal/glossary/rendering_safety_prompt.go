@@ -16,12 +16,12 @@ type renderingSafetyRow struct {
 
 func RenderRenderingSafetyPrompt(source, target language.Language, rows []renderingSafetyRow) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Review proposed glossary entries for %s-to-%s subtitle translation.\n\n", source.Name, target.Name)
+	fmt.Fprintf(&b, "Review proposed glossary entries for %s-to-%s subtitle translation.\n\n", source.PromptName(), target.PromptName())
 	b.WriteString("Each input row is a generated global glossary entry. First decide the expected rendering strategy for the source expression in this subtitle context. Then judge whether the proposed rendering fits that expected strategy.\n\n")
 	b.WriteString("Choose exactly one Expected strategy:\n")
-	fmt.Fprintf(&b, "- name_form: the source identifies a specific person, character, place, organization, product, work, or other unique entity, and should be rendered as that entity's natural %s name.\n", target.Name)
+	fmt.Fprintf(&b, "- name_form: the source identifies a specific person, character, place, organization, product, work, or other unique entity, and should be rendered as that entity's natural %s name.\n", target.PromptName())
 	b.WriteString("- meaning_translation: the source does not identify a unique entity; its meaning, description, role, nickname, or wording should be translated rather than sounded out.\n")
-	fmt.Fprintf(&b, "- conventional_term: the source is a fixed public, cultural, or specialized term with a recognized %s equivalent; ordinary words and routine dialogue are not this category.\n", target.Name)
+	fmt.Fprintf(&b, "- conventional_term: the source is a fixed public, cultural, or specialized term with a recognized %s equivalent; ordinary words and routine dialogue are not this category.\n", target.PromptName())
 	b.WriteString("- context_dependent: the source should not be globally fixed because the same source text can require different valid renderings in different subtitle contexts.\n\n")
 	b.WriteString("Choose exactly one Fit:\n")
 	b.WriteString("- fits: the proposed rendering fits the expected strategy.\n")

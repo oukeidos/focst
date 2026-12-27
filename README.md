@@ -364,7 +364,7 @@ accuracy or consistent wording across cues.
 
 ### Common Options
 
-- `--source`, `--target`: language codes (default `ja` -> `ko`). Use `focst list` to find codes.
+- `--source` and `--target` accept language codes or full English names from `focst list`. The defaults are `ja` and `ko`.
 - `--model`: model ID or alias for the selected mode (Gemini default `gemini-4-hydrogen`).
 - `--chunk-size`, `--context-size`, `--concurrency`: performance and context tuning.
 - `--translation-timeout 120s` sets a fresh two-minute deadline on each attempt. The default is `0` (off) in all modes.
@@ -422,11 +422,23 @@ Formats:
 - Input file extension must be one of: `.srt`, `.vtt`, `.ttml`, `.stl`, `.ssa`, `.ass` (CLI and GUI).
 - Output file extension must be one of: `.srt`, `.vtt`, `.ttml`, `.stl`, `.ssa`, `.ass`.
 
-Language behavior:
-- CPL/CPS profiles are per language and used for line length limits and timing correction.
-- Each cue has one translated text field that can contain line breaks.
-- Preprocessing is applied only for Japanese source text.
-- Postprocessing is applied for Korean, Chinese, and Japanese targets.
+### Language selection
+
+Run `focst list` for 126 choices. Translation, glossary extraction, name extraction and residue commands accept the same codes and full English names. Codes ignore case and accept underscores in place of hyphens. For example, `pt_BR` selects `pt-BR`. The aliases `iw` and `zh` select `he` and `zh-Hans`. Dictionaries and other saved files use language codes.
+
+```sh
+focst translate in.srt out.srt --source "English (United States)" --target en-GB
+focst translate in.srt out.srt --source pt --target pt-BR
+focst translate in.srt out.srt --source zh-Hans --target zh-Hant
+```
+
+Choose a specific target when adapting a regional variety. For example, `pt-BR` to `pt-PT` selects European Portuguese. A target of `pt` would leave the desired variety unspecified. Identical choices, including aliases for the same code, are rejected for new jobs. Read-only residue detection can still inspect them.
+
+New adaptations ask the model to preserve already correct text and keep the original cue timings. Review the result, especially for languages sharing a writing system. A model's accuracy varies by language and task. Existing Simplified and Traditional Chinese conversions retain their original translation behavior.
+
+Language-specific input cleanup applies to Japanese. Korean, Japanese and Simplified and Traditional Chinese have separate punctuation rules. Ordinary translations use the target's reading speed for timing correction when postprocessing is enabled. Line length guidance is optional for cloud models. A translated cue can contain line breaks.
+
+When reusing a dictionary or glossary, match the full language pair and direction. A dictionary for `pt` does not automatically cover `pt-BR`. Conflicting values for the same language in one dictionary row must be resolved before use.
 
 ## Security and Privacy
 

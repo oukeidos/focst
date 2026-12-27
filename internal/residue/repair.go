@@ -75,7 +75,7 @@ func Repair(ctx context.Context, client JSONCompleter, sourceSegments, translate
 		}
 		sourceText := strings.Join(source.Lines, "\n")
 		before := strings.Join(target.Lines, "\n")
-		prompt, err := buildRepairUserPrompt(sourceSegments, out, candidate.ID, candidate.Residues, cfg.TargetLanguage.Name)
+		prompt, err := buildRepairUserPrompt(sourceSegments, out, candidate.ID, candidate.Residues, cfg.TargetLanguage.PromptName())
 		if err != nil {
 			result.Records = append(result.Records, RepairRecord{ID: candidate.ID, SourceText: sourceText, Before: before, Residues: candidate.Residues, Status: "error", Reason: err.Error()})
 			continue

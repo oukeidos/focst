@@ -83,7 +83,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	p.updateLayout = func() {
 		editing = true
 		defer func() { editing = false }()
-		t := language.Languages[a.config.TargetLang]
+		t := language.ByCode(a.config.TargetLang)
 		index := cpl.SelectedIndex()
 		cpl.SetOptions([]string{"Off", fmt.Sprintf("%d · %s", t.DefaultCPL, t.Name)})
 		cpl.SetSelectedIndex(index)

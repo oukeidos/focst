@@ -30,3 +30,26 @@ func TestDecodeMappings_MissingKey(t *testing.T) {
 		t.Fatalf("expected error for missing target key")
 	}
 }
+
+func TestAliasFieldsAndDuplicateKeys(t *testing.T) {
+	rows, err := DecodeMappings([]byte(`[{"IW":"A","he":"A","zh":"B","zh_Hans":"B"}]`), "he", "zh-Hans")
+	if err != nil || len(rows) != 1 || rows[0].Source != "A" || rows[0].Target != "B" {
+		t.Fatal(rows, err)
+	}
+	data, err := EncodeMappings(rows, "iw", "zh")
+	if err != nil || !strings.Contains(string(data), `"he"`) || !strings.Contains(string(data), `"zh-Hans"`) {
+		t.Fatal(string(data), err)
+	}
+	for _, bad := range []string{`"iw":"A","he":"B"`, `"iw":"A","iw":"B"`} {
+		_, err = DecodeMappings([]byte(`[{"he":"A","ko":"B"},{`+bad+`,"ko":"C"}]`), "he", "ko")
+		if err == nil || !strings.Contains(err.Error(), "row 2") || !strings.Contains(err.Error(), "iw") {
+			t.Fatal(err)
+		}
+	}
+	if _, err = DecodeMappings([]byte(`[{"pt":"A","ko":"B"}]`), "pt-BR", "ko"); err == nil {
+		t.Fatal("accepted generic Portuguese")
+	}
+	if _, err = EncodeMappings(rows, "he", "iw"); err == nil {
+		t.Fatal("aliased key collision")
+	}
+}

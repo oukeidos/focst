@@ -40,7 +40,7 @@ func TestTranslator_GoroutineLimit(t *testing.T) {
 	chunkCount := 100
 
 	client := &slowMockClient{}
-	tr, err := NewTextTranslator(client, 1, 0, concurrency, language.Languages["en"], language.Languages["ko"])
+	tr, err := NewTextTranslator(client, 1, 0, concurrency, language.ByCode("en"), language.ByCode("ko"))
 	if err != nil {
 		t.Fatalf("NewTranslator failed: %v", err)
 	}

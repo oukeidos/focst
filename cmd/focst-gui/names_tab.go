@@ -58,7 +58,7 @@ func (a *focstApp) extractionEditor(p *settingsPanel, review func(map[string]str
 	help := caption("")
 	routerModel := c.NamesModel
 	refreshHelp := func() {
-		help.SetText(fmt.Sprintf("%s → %s · Web search via %s may incur charges. Only title details and the language pair are sent.", language.Languages[c.SourceLang].Name, language.Languages[c.TargetLang].Name, provider.Selected))
+		help.SetText(fmt.Sprintf("%s → %s · Web search via %s may incur charges. Only title details and the language pair are sent.", language.ByCode(c.SourceLang).Name, language.ByCode(c.TargetLang).Name, provider.Selected))
 	}
 	refreshDictionary := p.updateNames
 	p.updateNames = func() { refreshDictionary(); refreshHelp() }
@@ -113,6 +113,10 @@ func (a *focstApp) extractionEditor(p *settingsPanel, review func(map[string]str
 		}
 		if strings.TrimSpace(title.Text) == "" {
 			dialog.ShowError(fmt.Errorf("enter a title"), w)
+			return
+		}
+		if _, _, err := language.Pair(c.SourceLang, c.TargetLang); err != nil {
+			dialog.ShowError(err, p.window)
 			return
 		}
 		r, err := save()
@@ -370,10 +374,10 @@ func (a *focstApp) dictionaryEditor(p *settingsPanel) (fyne.CanvasObject, func(m
 		scroll.ScrollToBottom()
 		w.Canvas().Focus(entries[len(entries)-1].source)
 	})
-	sourceLabel, targetLabel := bold(language.Languages[c.SourceLang].Name), bold(language.Languages[c.TargetLang].Name)
+	sourceLabel, targetLabel := bold(language.ByCode(c.SourceLang).Name), bold(language.ByCode(c.TargetLang).Name)
 	p.updateNames = func() {
-		sourceLabel.SetText(language.Languages[c.SourceLang].Name)
-		targetLabel.SetText(language.Languages[c.TargetLang].Name)
+		sourceLabel.SetText(language.ByCode(c.SourceLang).Name)
+		targetLabel.SetText(language.ByCode(c.TargetLang).Name)
 		chosen = emptyDictionaryName
 		rebuild(c.NamesMapping)
 		refresh()

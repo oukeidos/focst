@@ -9,7 +9,7 @@ import (
 )
 
 func RenderingHeader(target language.Language) string {
-	return target.Name + " rendering"
+	return target.PromptName() + " rendering"
 }
 
 func RenderUserPrompt(source, target language.Language, segments []Segment) (string, error) {
@@ -22,13 +22,13 @@ func RenderUserPrompt(source, target language.Language, segments []Segment) (str
 	}
 	header := RenderingHeader(target)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Extract proper nouns from the provided %s subtitle script and provide their %s renderings.\n\n", source.Name, target.Name)
+	fmt.Fprintf(&b, "Extract proper nouns from the provided %s subtitle script and provide their %s renderings.\n\n", source.PromptName(), target.PromptName())
 	b.WriteString("Return a Markdown table with exactly these columns:\n\n")
 	fmt.Fprintf(&b, "| Source | %s |\n\n", header)
 	b.WriteString("Rules:\n")
 	b.WriteString("- Use exact source expressions from the script.\n")
-	fmt.Fprintf(&b, "- For names, %q must be a %s name form, not a translation of the characters' meanings.\n", header, target.Name)
-	fmt.Fprintf(&b, "- For specialized terms, do not translate word by word when an established %s rendering exists; use the conventional %s term instead.\n", target.Name, target.Name)
+	fmt.Fprintf(&b, "- For names, %q must be a %s name form, not a translation of the characters' meanings.\n", header, target.PromptName())
+	fmt.Fprintf(&b, "- For specialized terms, do not translate word by word when an established %s rendering exists; use the conventional %s term instead.\n", target.PromptName(), target.PromptName())
 	b.WriteString("- Do not repeat the same source expression; output at most one row for each distinct source value.\n")
 	b.WriteString("- Do not wrap the table in a code block.\n")
 	b.WriteString("- Do not include explanations before or after the table.\n")

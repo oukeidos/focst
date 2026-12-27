@@ -43,6 +43,12 @@ func RunGlossaryExtraction(ctx context.Context, cfg Config) (GlossaryExtractionR
 		}
 	}
 
+	srcLang, tgtLang, err := language.Pair(cfg.SourceLang, cfg.TargetLang)
+	if err != nil {
+		return GlossaryExtractionResult{}, err
+	}
+	cfg.SourceLang, cfg.TargetLang = srcLang.Code, tgtLang.Code
+
 	if _, err := os.Stat(cfg.OutputPath); err == nil {
 
 		overwrite := cfg.Overwrite
@@ -56,7 +62,7 @@ func RunGlossaryExtraction(ctx context.Context, cfg Config) (GlossaryExtractionR
 		return GlossaryExtractionResult{}, fmt.Errorf("failed to stat glossary output path: %w", err)
 	}
 
-	segments, srcLang, tgtLang, err := loadPreprocessedSegments(cfg)
+	segments, err := loadPreprocessedSegments(cfg)
 	if err != nil {
 		return GlossaryExtractionResult{}, err
 	}
@@ -100,7 +106,7 @@ func extractGlossaryWithClient(ctx context.Context, cfg Config, client translati
 }
 
 func extractCloudGlossary(ctx context.Context, cfg Config, client translation.TextCompleter, segments []srt.Segment, src, tgt language.Language) (glossary.Artifact, translation.UsageMetadata, error) {
-	system, user := glossary.CloudPrompts(src.Name, tgt.Name, segments)
+	system, user := glossary.CloudPrompts(src.PromptName(), tgt.PromptName(), segments)
 	if cfg.TranslationTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.TranslationTimeout)
@@ -174,7 +180,7 @@ func generateForTranslation(ctx context.Context, cfg Config, client translation.
 func applyGlossary(tr *translator.Translator, a glossary.Artifact, provider string, src, tgt language.Language, names map[string]string) (map[string]string, int, error) {
 	entries := a.Entries
 	if a.PromptVersion == glossary.CloudPromptVersion {
-		if provider == ProviderLocal || a.SourceLang != src.Code || a.TargetLang != tgt.Code {
+		if provider == ProviderLocal || a.CheckLanguages(src.Code, tgt.Code) != nil {
 			return nil, 0, fmt.Errorf("cloud glossary requires cloud translation with the same language pair")
 		}
 		entries = glossary.CloudEntries(entries, names)

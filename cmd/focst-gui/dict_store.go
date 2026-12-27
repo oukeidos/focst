@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 
 	"github.com/oukeidos/focst/internal/files"
+	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/names"
 )
@@ -104,7 +105,7 @@ func (a *focstApp) listDictionaryEntries(parent fyne.Window) []dictionaryEntry {
 }
 
 func (a *focstApp) matchesLanguages(entry dictionaryEntry) bool {
-	return entry.Name == emptyDictionaryName || entry.SourceLang != "" && entry.TargetLang != "" && entry.SourceLang == a.config.SourceLang && entry.TargetLang == a.config.TargetLang
+	return entry.Name == emptyDictionaryName || language.SameCode(entry.SourceLang, a.config.SourceLang) && language.SameCode(entry.TargetLang, a.config.TargetLang)
 }
 
 func (a *focstApp) filterDictionaryEntries(entries []dictionaryEntry, showAll bool) []dictionaryEntry {

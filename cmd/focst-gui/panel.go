@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"path/filepath"
@@ -245,18 +246,21 @@ func (a *focstApp) languageTab(p *settingsPanel) fyne.CanvasObject {
 	var choices []string
 	ids := map[string]string{}
 	for _, l := range language.GetSupportedLanguages() {
-		if l.ID != "zh" {
-			choices = append(choices, l.Name)
-			ids[l.Name] = l.Code
-		}
+		choices = append(choices, l.Name)
+		ids[l.Name] = l.Code
 	}
 	var src, dst *widget.Button
 	profile := widget.NewLabel("")
 	refresh := func() {
-		s := language.Languages[c.SourceLang]
-		t := language.Languages[c.TargetLang]
-		src.SetText(s.Name)
-		dst.SetText(t.Name)
+		s := language.ByCode(c.SourceLang)
+		t := language.ByCode(c.TargetLang)
+		src.SetText(cmp.Or(s.Name, c.SourceLang))
+		dst.SetText(cmp.Or(t.Name, c.TargetLang))
+		if _, _, err := language.Pair(c.SourceLang, c.TargetLang); err != nil {
+			profile.SetText(err.Error())
+			p.updateLayout()
+			return
+		}
 		profile.SetText(fmt.Sprintf("%s   ·   %d characters per line   ·   %d characters per second", t.Name, t.DefaultCPL, t.DefaultCPS))
 		p.updateLayout()
 	}

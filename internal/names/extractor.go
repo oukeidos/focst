@@ -25,13 +25,9 @@ type CharacterMapping struct {
 }
 
 func (e *Extractor) Extract(ctx context.Context, workType, title, year string, maxTokens int, sourceCode, targetCode string) ([]CharacterMapping, openai.Usage, error) {
-	sourceLang, ok := language.GetLanguage(sourceCode)
-	if !ok {
-		return nil, openai.Usage{}, fmt.Errorf("unsupported source language: %s", sourceCode)
-	}
-	targetLang, ok := language.GetLanguage(targetCode)
-	if !ok {
-		return nil, openai.Usage{}, fmt.Errorf("unsupported target language: %s", targetCode)
+	sourceLang, targetLang, err := language.Pair(sourceCode, targetCode)
+	if err != nil {
+		return nil, openai.Usage{}, err
 	}
 	sourceKey := sourceLang.Code
 	targetKey := targetLang.Code
@@ -39,7 +35,7 @@ func (e *Extractor) Extract(ctx context.Context, workType, title, year string, m
 	prompt := fmt.Sprintf(`Search for the %s %s titled "%s" released in %s. 
 Extract a list of major characters. For each character, provide their name in %s and its standard %s transliteration.
 IMPORTANT: Return ONLY the name itself. Do NOT include any URLs, source links, brackets, or explanations.`,
-		sourceLang.Name, workType, title, year, sourceLang.Name, targetLang.Name)
+		sourceLang.PromptName(), workType, title, year, sourceLang.PromptName(), targetLang.PromptName())
 
 	if maxTokens <= 0 {
 		maxTokens = 16384 // Default to 16k if not specified

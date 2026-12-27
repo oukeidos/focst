@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/oukeidos/focst/internal/files"
+	"github.com/oukeidos/focst/internal/language"
 )
 
 func SaveArtifact(path string, artifact Artifact) error {
@@ -82,4 +83,16 @@ func NamesCompatible(entries []Entry, sourceCode, targetCode string) []map[strin
 		})
 	}
 	return out
+}
+
+// CheckLanguages accepts older windowed glossaries without language metadata.
+// Explicit codes must identify the same pair in the same direction.
+func (a Artifact) CheckLanguages(source, target string) error {
+	if a.PromptVersion == PromptVersion && a.SourceLang == "" && a.TargetLang == "" {
+		return nil
+	}
+	if !language.SameCode(a.SourceLang, source) || !language.SameCode(a.TargetLang, target) {
+		return fmt.Errorf("glossary requires the same language pair (file %s -> %s, requested %s -> %s)", a.SourceLang, a.TargetLang, source, target)
+	}
+	return nil
 }

@@ -70,20 +70,23 @@ func resolveAPIKey(service string, allowEnv, envOnly bool) (string, string, erro
 	return "", "", fmt.Errorf("API key is required; not found in keychain (environment disabled by default; use --allow-env)")
 }
 
-func resolveLanguageCode(input string) (string, error) {
-	if lang, ok := language.GetLanguage(input); ok {
-		return lang.Code, nil
+// Only read-only detection may inspect an otherwise invalid translation pair.
+func resolveLanguages(source, target *string, detectOnly bool) error {
+	src, err := language.ResolveInput(*source)
+	if err != nil {
+		return fmt.Errorf("--source: %w", err)
 	}
-	needle := strings.TrimSpace(input)
-	if needle == "" {
-		return "", fmt.Errorf("language is empty")
+	dst, err := language.ResolveInput(*target)
+	if err != nil {
+		return fmt.Errorf("--target: %w", err)
 	}
-	for _, entry := range language.GetSupportedLanguages() {
-		if strings.EqualFold(entry.Name, needle) {
-			return entry.Code, nil
+	if !detectOnly {
+		if _, err = src.OperationTo(dst); err != nil {
+			return err
 		}
 	}
-	return "", fmt.Errorf("unsupported language: %s", input)
+	*source, *target = src.Code, dst.Code
+	return nil
 }
 
 func loadNamesMapping(path, sourceCode, targetCode string) (map[string]string, error) {

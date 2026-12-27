@@ -55,8 +55,8 @@ func newNamesCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.workType, "type", "movie", "Type of work (movie, show, etc.)")
 	cmd.Flags().StringVar(&opts.title, "title", "", "Title of the work")
 	cmd.Flags().StringVar(&opts.year, "year", "", "Release year")
-	cmd.Flags().StringVar(&opts.sourceName, "source", "Japanese", "Source language name (e.g. Japanese)")
-	cmd.Flags().StringVar(&opts.targetName, "target", "Korean", "Target language name (e.g. Korean)")
+	cmd.Flags().StringVar(&opts.sourceName, "source", "Japanese", "Source language code or English name (see focst list)")
+	cmd.Flags().StringVar(&opts.targetName, "target", "Korean", "Target language code or English name (see focst list)")
 	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", 16384, "Max output tokens including reasoning")
 	cmd.Flags().StringVar(&opts.service, "service", "openrouter", "External search service (openai or openrouter)")
 	cmd.Flags().StringVar(&opts.searchEvidencePath, "search-evidence", "", "OpenRouter search calls and citations output file")
@@ -67,6 +67,9 @@ func newNamesCmd() *cobra.Command {
 }
 
 func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
+	if err := resolveLanguages(&opts.sourceName, &opts.targetName, false); err != nil {
+		return err
+	}
 	if opts.service != "openai" && opts.service != "openrouter" {
 		return fmt.Errorf("choose --service openai or openrouter")
 	}
@@ -125,14 +128,7 @@ func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
 	}
 	logger.Info("Name extraction service", "provider", opts.service)
 
-	sourceCode, err := resolveLanguageCode(opts.sourceName)
-	if err != nil {
-		return err
-	}
-	targetCode, err := resolveLanguageCode(opts.targetName)
-	if err != nil {
-		return err
-	}
+	sourceCode, targetCode := opts.sourceName, opts.targetName
 
 	if opts.service == "openrouter" {
 		saved, _, err := userconfig.LoadDefault()

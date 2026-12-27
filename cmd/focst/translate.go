@@ -141,13 +141,16 @@ func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().BoolVar(&opts.noLangPreprocess, "no-lang-preprocess", false, "Disable language-specific preprocessing only")
 	cmd.Flags().BoolVar(&opts.noPostprocess, "no-postprocess", false, "Disable all post-processing (punctuation, timing correction)")
 	cmd.Flags().BoolVar(&opts.noLangPostprocess, "no-lang-postprocess", false, "Disable language-specific post-processing only")
-	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code (default: ja)")
-	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code (default: ko)")
+	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code or English name (see focst list)")
+	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code or English name (see focst list)")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
 	addModeFlags(cmd, &opts.modeOptions)
 }
 
 func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) error {
+	if err := resolveLanguages(&opts.sourceLangCode, &opts.targetLangCode, false); err != nil {
+		return err
+	}
 	if len(args) < 2 {
 		return fmt.Errorf("input and output files are required")
 	}
