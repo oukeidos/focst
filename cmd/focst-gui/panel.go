@@ -163,6 +163,7 @@ func (a *focstApp) showSettingsWindow() {
 	p.pages["Languages"] = a.languageTab(p)
 	p.pages["Advanced"] = a.advancedTab(p)
 	p.pages["Names"] = a.namesTab(p)
+	p.pages["Instructions"] = a.instructionsTab(p)
 	closeSettings := func() { a.closeSettings(p) }
 	w.SetCloseIntercept(closeSettings)
 	w.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
@@ -176,7 +177,7 @@ func (a *focstApp) showSettingsWindow() {
 	nav := &switcher{buttons: map[string]*widget.Button{}, box: container.NewVBox(), changed: p.show}
 	p.nav = nav
 	nav.box.Add(inset(0, 20, 8, 0, container.NewHBox(logo(30), bold("FoCST"))))
-	for _, name := range []string{"Translation", "Languages", "Names", "Advanced", "API keys", "Appearance", "About"} {
+	for _, name := range []string{"Translation", "Languages", "Instructions", "Names", "Advanced", "API keys", "Appearance", "About"} {
 		if name == "API keys" {
 			nav.box.Add(inset(10, 10, 8, 8, widget.NewSeparator()))
 		}

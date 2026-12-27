@@ -152,6 +152,7 @@ type Translator struct {
 	tgtLang           language.Language
 	requireSourceEcho bool
 	promptCPL         bool
+	instructions      string
 }
 
 type RetryPolicy struct {
@@ -215,6 +216,8 @@ func NewTextTranslator(client translation.Translator, chunkSize, contextSize, co
 		retryPolicy: DefaultRetryPolicy(),
 	}, nil
 }
+
+func (t *Translator) SetInstructions(text string) { t.instructions = strings.TrimSpace(text) }
 
 func (t *Translator) SetPromptCPL(enabled bool) { t.promptCPL = enabled }
 
@@ -312,6 +315,16 @@ func (t *Translator) baseSystemPrompt() string {
 		if t.promptCPL {
 			prompt += fmt.Sprintf("\n- Keep each line to %d characters or fewer, including spaces.", t.tgtLang.DefaultCPL)
 		}
+	}
+	if t.instructions != "" {
+		prompt += `
+
+4. Additional translation instructions:
+- Apply the following instructions to the translated text only.
+- Preserve all existing input and output format requirements.
+
+<instructions>
+` + t.instructions + "\n</instructions>"
 	}
 	// Inject Names Mapping if present
 	if len(t.namesMapping) > 0 {

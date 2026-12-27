@@ -28,6 +28,7 @@ type Config struct {
 	OutputPath string
 	LogPath    string // Optional: for JSONL logs in CLI or specific log file in GUI
 
+	Instructions string
 	PromptCPL    bool
 	LlamaServer  llamaserver.LaunchConfig
 	LlamaManager llamaserver.Manager
@@ -154,6 +155,7 @@ func (c Config) RequireSourceEcho() bool {
 func (c Config) Normalize() (Config, []string) {
 	var notes []string
 	c.Provider = NormalizeProviderName(c.Provider)
+	c.Instructions = strings.TrimSpace(c.Instructions)
 
 	if c.Provider != ProviderLocal && c.MaxTokens <= 0 {
 		c.MaxTokens = DefaultCloudMaxTokens

@@ -330,6 +330,7 @@ func restoreRequestSettings(cfg Config, log recovery.SessionLog) (Config, error)
 	if r == nil {
 		return cfg, fmt.Errorf("recovery log has no request_settings")
 	}
+	cfg.Instructions = r.Instructions
 	if cfg.Provider == ProviderGemini && !cfg.RepairOverrides["thinking-level"] {
 		cfg.GeminiThinkingLevel = r.GeminiThinkingLevel
 	}

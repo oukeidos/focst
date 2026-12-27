@@ -100,3 +100,26 @@ func TestAdaptationInstruction(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionalTranslationInstructions(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		tr, err := NewTextTranslator(&stubClient{}, 10, 2, 1, language.ByCode("ja"), language.ByCode("ko"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.SetSourceEchoRequired(local)
+		tr.SetPromptCPL(!local)
+		tr.SetNamesMapping(map[string]string{"山田": "야마다"})
+		baseline := tr.baseSystemPrompt()
+		tr.SetInstructions(" \t\n ")
+		if tr.baseSystemPrompt() != baseline {
+			t.Fatal("blank instructions changed prompt")
+		}
+		tr.SetInstructions(" 해요체로.\nKeep 100% of names. ")
+		got := tr.baseSystemPrompt()
+		block := "\n\n4. Additional translation instructions:\n- Apply the following instructions to the translated text only.\n- Preserve all existing input and output format requirements.\n\n<instructions>\n해요체로.\nKeep 100% of names.\n</instructions>"
+		if got != strings.Replace(baseline, "\n\nCRITICAL:", block+"\n\nCRITICAL:", 1) {
+			t.Fatal("translation prompt changed outside the tested block", got)
+		}
+	}
+}

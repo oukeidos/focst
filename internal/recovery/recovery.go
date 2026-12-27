@@ -22,6 +22,7 @@ import (
 
 // RequestSettings contains replayable request controls, never credentials.
 type RequestSettings struct {
+	Instructions        string                       `json:"instructions,omitempty"`
 	PromptVersion       string                       `json:"prompt_version,omitempty"`
 	LocalProfile        string                       `json:"local_profile,omitempty"`
 	LocalSettings       string                       `json:"local_settings,omitempty"`
@@ -120,6 +121,15 @@ func PromptVersionForPair(provider string, cpl bool, source, target string) stri
 	return version
 }
 
+// Version the additional block so older builds cannot silently drop it on resume.
+func TranslationPromptVersion(provider string, cpl bool, source, target, instructions string) string {
+	version := PromptVersionForPair(provider, cpl, source, target)
+	if strings.TrimSpace(instructions) != "" {
+		version += "-instructions1"
+	}
+	return version
+}
+
 // Validate checks if the session log is consistent and safe to resume.
 func (log *SessionLog) Validate() error {
 	if log.LogVersion != CurrentLogVersion {
@@ -148,7 +158,7 @@ func (log *SessionLog) Validate() error {
 	if log.RequestSettings.SourceEcho != (log.Provider == "local") || log.PromptCPL && log.Provider == "local" {
 		return fmt.Errorf("recovery layout does not match %s mode", log.Provider)
 	}
-	want := PromptVersionForPair(log.Provider, log.PromptCPL, log.SourceLang, log.TargetLang)
+	want := TranslationPromptVersion(log.Provider, log.PromptCPL, log.SourceLang, log.TargetLang, log.RequestSettings.Instructions)
 	version := log.RequestSettings.PromptVersion
 	if version == "" {
 		version = PromptVersion(log.Provider, log.PromptCPL)

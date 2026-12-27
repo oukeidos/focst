@@ -36,6 +36,9 @@ func TestCloudGlossaryPipeline(t *testing.T) {
 					t.Error("missing reasoning effort")
 				}
 				system, user := req.Messages[0].Content, req.Messages[1].Content
+				if strings.Contains(system, "custom-guidance") != (req.Format != nil) || strings.Contains(user, "custom-guidance") {
+					t.Error("expected instructions only in the translation system prompt")
+				}
 				if req.Format == nil {
 					generate.Add(1)
 					if !strings.Contains(system, "Read the full Japanese subtitles") || !strings.Contains(user, "架空田一郎です") || !strings.Contains(user, "合成都市へ行く") {
@@ -76,7 +79,7 @@ func TestCloudGlossaryPipeline(t *testing.T) {
 				Provider: ProviderOpenRouter, APIKey: "test", BaseURL: server.URL, Model: "test", ReasoningEffort: "high",
 				InputPath: writeSyntheticSRT(t, dir), OutputPath: filepath.Join(dir, "out.srt"), SourceLang: "ja", TargetLang: "ko",
 				ChunkSize: 1, ContextSize: 1, Concurrency: 2, NoPreprocess: true, NoPostprocess: true,
-				AutoGlossary: mode != "off", NamesMapping: map[string]string{"合成都市": "사전"}, TranslationRetryAttempts: 1,
+				Instructions: "custom-guidance", AutoGlossary: mode != "off", NamesMapping: map[string]string{"合成都市": "사전"}, TranslationRetryAttempts: 1,
 			}
 			if mode == "review" || mode == "cancel" {
 				cfg.SaveGlossaryPath = filepath.Join(dir, "terms.json")

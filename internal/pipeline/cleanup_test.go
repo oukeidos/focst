@@ -35,6 +35,9 @@ func TestCleanupRoutes(t *testing.T) {
 				hits.Add(1)
 				raw, _ := io.ReadAll(r.Body)
 				body := string(raw)
+				if strings.Contains(body, "detected_residue") == strings.Contains(body, "instruction-marker-123") {
+					t.Error("custom instructions missing on translation or included on cleanup")
+				}
 				response := `{"translations":[{"id":1,"source_text":"名前は丸です","text":"이름은 丸입니다\n알겠어요"}]}`
 				if strings.Contains(body, "detected_residue") {
 					if !strings.Contains(body, "Fix only") || !strings.Contains(body, "알겠어요") || strings.Contains(body, "web_search") {
@@ -55,7 +58,7 @@ func TestCleanupRoutes(t *testing.T) {
 			dest, _ := url.Parse(server.URL)
 			defer httpclient.SetDefaultClientForTesting(&http.Client{Transport: loopbackTransport{dest}})()
 			dir := t.TempDir()
-			cfg := Config{Provider: provider, APIKey: "mock", BaseURL: server.URL + "/v1", SourceLang: "ja", TargetLang: "ko", ChunkSize: 10, Concurrency: 1, TranslationRetryAttempts: 1, NoPostprocess: true, NoPreprocess: true, InputPath: filepath.Join(dir, "input.srt"), ResidueScripts: "Han", TranslationTimeout: time.Second * 3}
+			cfg := Config{Instructions: "instruction-marker-123", Provider: provider, APIKey: "mock", BaseURL: server.URL + "/v1", SourceLang: "ja", TargetLang: "ko", ChunkSize: 10, Concurrency: 1, TranslationRetryAttempts: 1, NoPostprocess: true, NoPreprocess: true, InputPath: filepath.Join(dir, "input.srt"), ResidueScripts: "Han", TranslationTimeout: time.Second * 3}
 			switch provider {
 			case ProviderLocal:
 				cfg.Model = "test"

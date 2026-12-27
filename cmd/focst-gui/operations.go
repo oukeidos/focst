@@ -164,6 +164,7 @@ func (a *focstApp) startTranslation(input string) {
 		dialog.ShowError(err, a.currentSettingsWin)
 		return
 	}
+	cfg.Instructions = c.Instructions.Active()
 	cfg.InputPath = input
 	cfg.OutputPath = srt.GenerateOutputPath(input, target.Code)
 	cfg.SourceLang, cfg.TargetLang = c.SourceLang, c.TargetLang
@@ -228,6 +229,10 @@ func (a *focstApp) startRepair(path string) {
 	if plan.Destination != recovery.ResolveOutputPath(path, log.OutputPath) {
 		extra += "\nSave separately as " + filepath.Base(plan.Destination)
 	}
+	if log.RequestSettings.Instructions != "" {
+		extra += "\nReuse the original translation instructions"
+		cfg.Instructions = log.RequestSettings.Instructions
+	}
 	if log.GlossaryPath != "" {
 		extra += "\nReuse saved glossary"
 	}
@@ -264,7 +269,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 	if a.busy() {
 		return
 	}
-	j := &jobView{model: cfg.Model, provider: cfg.Provider, started: time.Now(), input: cfg.InputPath, done: map[int]bool{}}
+	j := &jobView{instructions: cfg.Instructions != "", model: cfg.Model, provider: cfg.Provider, started: time.Now(), input: cfg.InputPath, done: map[int]bool{}}
 	if log != nil {
 		j.input = recovery.ResolveInputPath(cfg.LogPath, log.InputPath)
 		j.output = recovery.ResolveOutputPath(cfg.LogPath, log.OutputPath)

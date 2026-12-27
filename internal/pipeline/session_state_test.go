@@ -41,7 +41,7 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if body.Model != "vendor/original" || !strings.Contains(body.Messages[0].Content, "original-name") {
+		if !strings.Contains(body.Messages[0].Content, "원래 지시문") || strings.Contains(body.Messages[0].Content, "변경됨") || body.Model != "vendor/original" || !strings.Contains(body.Messages[0].Content, "original-name") {
 			t.Error("lost original settings")
 		}
 		n := calls.Add(1)
@@ -63,6 +63,7 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 	}))
 	defer srv.Close()
 	cfg := Config{InputPath: input, OutputPath: filepath.Join(dir, "out.srt"), Provider: ProviderOpenRouter, APIKey: "secret-key", BaseURL: srv.URL, Model: "vendor/original", SourceLang: "ja", TargetLang: "ko", NamesMapping: map[string]string{"name": "original-name"}, ChunkSize: 1, MinChunkSize: 1, MaxChunkSize: 1, SentenceAwareChunks: true, Concurrency: 1, TranslationRetryAttempts: 1}
+	cfg.Instructions = "  원래 지시문  "
 	cfg.RepairResidue = true
 	cfg.ResidueScripts = "hiragana,katakana"
 	cfg.SaveResidueCandidatesPath = filepath.Join(dir, "residue.json")
@@ -96,6 +97,7 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 	originalPath := cfg.OutputPath
 	cfg.RepairResidue = false
 	cfg.ResidueScripts, cfg.SaveResidueCandidatesPath, cfg.ResidueReportPath = "", "", ""
+	cfg.Instructions = "변경됨"
 	cfg.Model = "other/model"
 	cfg.NamesMapping = nil
 	if _, err = RunRepair(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "dictionary") || calls.Load() != 1 {

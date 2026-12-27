@@ -32,6 +32,7 @@ type homeView struct {
 }
 
 type jobView struct {
+	instructions                                 bool
 	subtitleTiming                               string
 	glossary                                     string
 	cleanup                                      *pipeline.CleanupResult
@@ -148,6 +149,17 @@ func (a *focstApp) refreshIdle() {
 	h.action.SetText(a.config.pairLabel())
 	defer h.body.Refresh()
 	h.name.Hide()
+	if s := a.config.Instructions; s.Active() != "" {
+		label := "Instructions on"
+		if s.Selected != "" {
+			label = "Instructions · " + shorten(s.Selected, 20)
+		}
+		h.name.SetText(label)
+		h.name.Show()
+	} else if a.config.instructionsError != nil {
+		h.name.SetText("Instructions unavailable")
+		h.name.Show()
+	}
 	h.info.Hide()
 	if a.config.LastDict != "" && a.config.LastDict != emptyDictionaryName {
 		h.info.Show()
@@ -414,6 +426,9 @@ func (a *focstApp) jobDetails() {
 		}
 		info += fmt.Sprintf("\nOutput   %.2f tok/s   ·   Total   %.2f tok/s\nAveraged over the full run (%.2fs)", s.OutputRate, s.TotalRate, j.elapsed.Seconds())
 	}
+	if j.instructions {
+		info += "\n\nTranslation instructions applied"
+	}
 	if j.glossary != "" {
 		info += "\n\n" + j.glossary
 	}
@@ -455,6 +470,9 @@ func (a *focstApp) jobDetails() {
 func (a *focstApp) shutdown() {
 	if a.closing {
 		return
+	}
+	if a.panel != nil {
+		a.panel.flush()
 	}
 	a.closing = true
 	a.cancelActive("window closed")

@@ -31,10 +31,14 @@ type presetMenu[T any] struct {
 	create          func(*widget.Entry, func(string, T))
 	selector        *settingSelect
 	label, newLabel string
+	allowDraft      bool
 }
 
 func (m *presetMenu[T]) options() []string {
 	values := append(slices.Clone(m.builtins), m.store.Names()...)
+	if m.allowDraft && len(values) > 0 {
+		values = append([]string{"Free text"}, values...)
+	}
 	m.newLabel = "New preset…"
 	if m.loadErr == nil {
 		// Existing names must remain accessible even if they match the action.
@@ -64,7 +68,7 @@ func (m *presetMenu[T]) change(from, to string, value T) {
 		return
 	}
 	m.selector.SetOptions(m.options())
-	if to == "" {
+	if to == "" && !m.allowDraft {
 		if len(m.builtins) > 0 {
 			to = m.builtins[0]
 		} else if names := m.store.Names(); len(names) > 0 {
@@ -111,7 +115,7 @@ func (m *presetMenu[T]) saveAs(from string) {
 func (m *presetMenu[T]) build(initial string) fyne.CanvasObject {
 	m.selector = options(m.options(), "")
 	m.selector.PlaceHolder = "No preset"
-	if len(m.builtins) == 0 {
+	if !m.allowDraft && len(m.builtins) == 0 {
 		m.selector.PlaceHolder = "Select preset"
 	}
 	saveAs := widget.NewButton("Save as…", func() { m.saveAs("") })
@@ -143,7 +147,7 @@ func (m *presetMenu[T]) build(initial string) fyne.CanvasObject {
 			remove.Enable()
 			status.Show()
 		}
-		if m.loadErr != nil || (len(m.builtins) == 0 && m.label == "") {
+		if m.loadErr != nil || (!m.allowDraft && len(m.builtins) == 0 && m.label == "") {
 			saveAs.Disable()
 		} else {
 			saveAs.Enable()
@@ -157,6 +161,16 @@ func (m *presetMenu[T]) build(initial string) fyne.CanvasObject {
 	m.display(initial)
 	update()
 	m.selector.OnChanged = func(label string) {
+		if m.allowDraft {
+			if !m.group.flush() {
+				m.display(m.label)
+				return
+			}
+			if label == "Free text" {
+				label = ""
+				m.display("")
+			}
+		}
 		if label == m.newLabel {
 			m.display(m.label)
 			m.create(m.nameField(""), func(name string, value T) { m.change("", name, value) })

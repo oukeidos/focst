@@ -155,6 +155,16 @@ Open **Settings → Languages** and select **Source** or **Target**. Browse a la
 
 Use **Swap languages** or select the language on the other side to reverse the pair. If the new target is ambiguous, choose a specific variant. For example, after swapping English → English (United Kingdom), choose English (United States) as the new target. FoCST keeps your previous pair and dictionary until the selection is valid. Changing to a different valid pair clears the active dictionary and keeps its file.
 
+### Translation instructions
+
+Open **Settings → Instructions** to describe the tone, character relationships or terminology for a translation. The editor starts empty, with **Use instructions** off and no built-in presets. Enter text and turn the switch on. The main window shows when instructions are active. Blank or whitespace-only text leaves the original prompt unchanged.
+
+Use **Save as…** to keep a named copy or **New preset…** to start with an empty editor. Edits save automatically. **Free text** returns to your separate unnamed draft. Deleting the selected preset turns instructions off. These settings are independent of the cloud or local model preset.
+
+Instructions apply to each translation chunk on all four routes. Name extraction, glossary generation and source text cleanup use separate prompts. Keep guidance concise to leave room for the response, particularly on local models. FoCST keeps the built-in cue and output rules. Conflicting guidance can still affect the result.
+
+The GUI stores the draft and presets in `instructions.json` in the FoCST user configuration directory. Cloud providers receive active instructions with every translation request. Recovery files store a copy of the applied text so resuming works even after a preset changes or the original text file is removed. Avoid including secrets.
+
 ### Appearance
 
 Open **Settings → Appearance** to choose **System**, **Light** or **Dark**.
@@ -370,6 +380,18 @@ Checks cover the cue ID, source echo, selected scripts, protected names, line
 breaks and speaker markers. Review names and intentional quotations, especially
 when the languages share a writing system. The check cannot guarantee semantic
 accuracy or consistent wording across cues.
+
+### CLI translation instructions
+
+Choose at most one source. The CLI shares the GUI's saved preset names but only applies instructions when you explicitly request them. Both `focst` and `focst translate` support these flags.
+
+```sh
+focst translate input.srt output.srt --instructions "Use a formal tone for narration."
+focst translate input.srt output.srt --instructions-file ./instructions.txt
+focst translate input.srt output.srt --instructions-preset "My saved preset"
+```
+
+Use a UTF-8 file for multiline text. Preset names match exactly. A resumed job uses its saved instructions.
 
 ### Common Options
 

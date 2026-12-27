@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oukeidos/focst/internal/cleanup"
 	"github.com/oukeidos/focst/internal/files"
@@ -17,11 +18,13 @@ import (
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/oukeidos/focst/internal/prompt"
 	"github.com/oukeidos/focst/internal/translator"
+	"github.com/oukeidos/focst/internal/userconfig"
 	"github.com/spf13/cobra"
 )
 
 type translateOptions struct {
-	promptCPL bool
+	instructions, instructionsFile, instructionsPreset string
+	promptCPL                                          bool
 	modeOptions
 	maxTokens                   int
 	translationTimeout          time.Duration
@@ -107,7 +110,37 @@ func newTranslateCmd() *cobra.Command {
 	return cmd
 }
 
+func (opts *translateOptions) resolveInstructions(cmd *cobra.Command) (string, error) {
+	text := opts.instructions
+	switch {
+	case flagChanged(cmd, "instructions-file"):
+		data, err := os.ReadFile(opts.instructionsFile)
+		if err != nil {
+			return "", fmt.Errorf("read translation instructions: %w", err)
+		}
+		text = strings.TrimPrefix(string(data), "\uFEFF")
+	case flagChanged(cmd, "instructions-preset"):
+		s, err := userconfig.LoadInstructions()
+		if err != nil {
+			return "", err
+		}
+		var ok bool
+		text, ok = s.Presets[opts.instructionsPreset]
+		if !ok {
+			return "", fmt.Errorf("unknown instruction preset %q", opts.instructionsPreset)
+		}
+	}
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return "", fmt.Errorf("translation instructions must be UTF-8 text")
+	}
+	return strings.TrimSpace(text), nil
+}
+
 func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
+	cmd.Flags().StringVar(&opts.instructions, "instructions", "", "Add guidance to every translation chunk")
+	cmd.Flags().StringVar(&opts.instructionsFile, "instructions-file", "", "Read translation guidance from a UTF-8 text file")
+	cmd.Flags().StringVar(&opts.instructionsPreset, "instructions-preset", "", "Use a named instruction preset from Settings")
+	cmd.MarkFlagsMutuallyExclusive("instructions", "instructions-file", "instructions-preset")
 	cmd.Flags().IntVar(&opts.maxTokens, "max-tokens", 0, "Maximum generated tokens per request (32768 cloud, 8192 local)")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", 0, "Timeout per translation attempt (e.g. 120s, 0 disables)")
 	cmd.Flags().IntVar(&opts.translationRetryAttempts, "translation-retry-attempts", 0, "Maximum attempts per chunk including the first (0 uses 3)")
@@ -164,6 +197,10 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	}
 
 	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+	if err != nil {
+		return err
+	}
+	cfg.Instructions, err = opts.resolveInstructions(cmd)
 	if err != nil {
 		return err
 	}

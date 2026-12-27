@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Added optional translation instructions and reusable presets for all four routes. The GUI starts with an empty editor and instructions off. The CLI accepts text, a UTF-8 file or a saved preset. Resumed jobs keep their original instructions.
+
 - Subtitle timing now uses the final cleaned text and extends cues only into available gaps, by up to 500 ms. The CLI and GUI job details show remaining reading-speed issues. Older recovery logs retain their original timing behavior.
 
 - Redesigned the GUI language pickers with grouped variants, native name and code search, and guidance for conversions. Incomplete swaps keep the last saved language pair and dictionary.

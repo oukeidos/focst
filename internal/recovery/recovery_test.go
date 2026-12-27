@@ -349,3 +349,23 @@ func TestSubtitleProfileValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestInstructionPromptVersion(t *testing.T) {
+	log, err := LoadSessionLog("testdata/v8.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := log.RequestSettings
+	r.Instructions = "Custom text"
+	if log.Validate() == nil {
+		t.Fatal("accepted unversioned instructions")
+	}
+	r.PromptVersion = TranslationPromptVersion(log.Provider, log.PromptCPL, log.SourceLang, log.TargetLang, r.Instructions)
+	if err := log.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.Instructions = ""
+	if log.Validate() == nil {
+		t.Fatal("missing instructions accepted")
+	}
+}

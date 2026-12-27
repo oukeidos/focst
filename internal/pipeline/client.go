@@ -28,7 +28,8 @@ func NewOpenRouterClient(cfg Config) *openrouter.Client {
 
 func requestSettings(cfg Config) *recovery.RequestSettings {
 	return &recovery.RequestSettings{
-		PromptVersion: recovery.PromptVersionForPair(cfg.Provider, cfg.PromptCPL, cfg.SourceLang, cfg.TargetLang),
+		PromptVersion: recovery.TranslationPromptVersion(cfg.Provider, cfg.PromptCPL, cfg.SourceLang, cfg.TargetLang, cfg.Instructions),
+		Instructions:  cfg.Instructions,
 		LocalProfile:  cfg.LlamaServer.Profile, LocalSettings: localSummary(cfg),
 		GeminiThinkingLevel: cfg.GeminiThinkingLevel,
 		Reasoning:           cfg.OpenRouterReasoningOptions(),
@@ -90,6 +91,7 @@ func openTranslator(ctx context.Context, cfg Config, src, tgt language.Language)
 	}
 	tr.SetSourceEchoRequired(cfg.RequireSourceEcho())
 	tr.SetPromptCPL(cfg.PromptCPL)
+	tr.SetInstructions(cfg.Instructions)
 	tr.SetRequestTimeout(cfg.TranslationTimeout)
 	tr.SetRetryPolicy(translator.RetryPolicy{MaxAttempts: cfg.TranslationRetryAttempts, BaseBackoff: cfg.TranslationRetryBaseBackoff, MaxBackoff: cfg.TranslationRetryMaxBackoff, Jitter: cfg.TranslationRetryJitter})
 	return tr, client, closeClient, nil

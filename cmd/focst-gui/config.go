@@ -15,14 +15,17 @@ import (
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/names"
 	"github.com/oukeidos/focst/internal/pipeline"
+	"github.com/oukeidos/focst/internal/userconfig"
 )
 
 type AppConfig struct {
-	SourceLang   string
-	TargetLang   string
-	Selection    selection
-	LastDict     string
-	NamesMapping map[string]string
+	Instructions      userconfig.InstructionSettings
+	instructionsError error
+	SourceLang        string
+	TargetLang        string
+	Selection         selection
+	LastDict          string
+	NamesMapping      map[string]string
 
 	// Advanced Settings
 	CloudGlossary, ReviewGlossary            bool
@@ -52,6 +55,7 @@ func (a *focstApp) loadConfig() {
 	a.config.SourceLang = language.CanonicalCode(prefs.StringWithFallback("SourceLang", "ja"))
 	a.config.TargetLang = language.CanonicalCode(prefs.StringWithFallback("TargetLang", "ko"))
 	a.config.Selection = loadSelection(prefs)
+	a.config.Instructions, a.config.instructionsError = userconfig.LoadInstructions()
 	a.config.LastDict = prefs.String("LastDict")
 	a.config.NamesMapping = make(map[string]string)
 
