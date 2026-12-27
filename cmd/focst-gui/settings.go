@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,10 +13,10 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/metadata"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -31,65 +30,45 @@ func options(vals []string, value string) *widget.Select {
 	return s
 }
 
-func (a *focstApp) translationTab(w fyne.Window) fyne.CanvasObject {
-	draft := a.config.Selection
-	space := container.NewStack()
-	footer := container.NewHBox()
-	mode := options([]string{"Cloud", "Local"}, "Cloud")
+func (a *focstApp) translationTab(p *settingsPanel) fyne.CanvasObject {
+	draft := &p.draft.Selection
+	space, footer := container.NewStack(), container.NewHBox()
+	cloud, saveCloud := cloudEditor(p)
+	var local fyne.CanvasObject
+	var saveLocal func() error
+	initial := "Cloud"
 	if draft.Local {
-		mode.SetSelected("Local")
+		initial = "Local"
 	}
-	var apply func() error
 	switchMode := func(choice string) {
 		draft.Local = choice == "Local"
 		space.RemoveAll()
-		footer.RemoveAll()
 		if draft.Local {
-			var entries fyne.CanvasObject
-			entries, apply = a.localEditor(w, &draft, footer)
-			space.Add(entries)
+			if local == nil {
+				local, saveLocal = a.localEditor(p.window, draft, footer)
+			}
+			space.Add(local)
+			footer.Show()
 		} else {
-			entries, save := cloudEditor(&draft)
-			space.Add(entries)
-			apply = save
+			space.Add(cloud)
+			footer.Hide()
 		}
 	}
-	switchMode(mode.Selected)
-	mode.OnChanged = switchMode
-	title := widget.NewLabelWithStyle("Translation", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	save := widget.NewButton("Apply", func() {
-		if a.serverBusy {
-			return
+	mode := segments([]string{"Cloud", "Local"}, initial, switchMode)
+	switchMode(initial)
+	p.applyTranslation = func() error {
+		if draft.Local {
+			return saveLocal()
 		}
-		if err := apply(); err != nil {
-			dialog.ShowError(err, w)
-			return
-		}
-		a.config.Selection = draft
-		a.saveConfig()
-		input := a.pendingInput
-		w.Close()
-		if input != "" {
-			route := a.routeLabel()
-			if !draft.Local {
-				route = providerName(draft.Cloud.Provider) + " · " + shorten(draft.Cloud.Model, 22)
-			}
-			dialog.ShowConfirm("Start translation", shorten(filepath.Base(input), 30)+"\n"+route, func(ok bool) {
-				if ok {
-					a.startTranslation(input)
-				}
-			}, a.window)
-		}
-	})
-	save.Importance = widget.HighImportance
-	bottom := container.NewVBox(widget.NewSeparator(), container.NewHBox(footer, layout.NewSpacer(), widget.NewButton("Cancel", w.Close), save))
-	return container.New(layout.NewCustomPaddedLayout(12, 12, 16, 16), container.NewBorder(container.NewVBox(container.NewHBox(title, layout.NewSpacer(), mode), widget.NewSeparator()), bottom, nil, nil, container.NewVScroll(space)))
+		return saveCloud()
+	}
+	return page("Translation", mode.box, container.NewVScroll(space), a.actions(p, footer))
 }
 
 const modelDefault = "Model default"
 
-func cloudEditor(draft *selection) (fyne.CanvasObject, func() error) {
-	p := draft.Cloud
+func cloudEditor(p *settingsPanel) (fyne.CanvasObject, func() error) {
+	draft := &p.draft.Selection
 	presets := pipeline.CloudPresets()
 	labels := []string{"GPT-6.2 Sol", "GPT-6 Luna", "Gemini Helium", "Custom"}
 	preset := options(labels, "Custom")
@@ -97,8 +76,19 @@ func cloudEditor(draft *selection) (fyne.CanvasObject, func() error) {
 	model := field("")
 	level := options(nil, "")
 	limit, concurrency := field(""), field("")
-	cpl := widget.NewCheck("Request a character limit per line", nil)
+	cpl := options([]string{"Off"}, "Off")
+	help := caption("")
 	editing := false
+	p.updateLayout = func() {
+		editing = true
+		defer func() { editing = false }()
+		t := language.Languages[p.draft.TargetLang]
+		index := cpl.SelectedIndex()
+		cpl.SetOptions([]string{"Off", fmt.Sprintf("%d · %s", t.DefaultCPL, t.Name)})
+		cpl.SetSelectedIndex(index)
+		help.SetText(fmt.Sprintf("%s · %d characters per line when enabled. Prompt guidance only.", t.Name, t.DefaultCPL))
+	}
+	p.updateLayout()
 	setLevels := func(provider, modelID string) {
 		values := []string{"none", "minimal", "low", "medium", "high", "xhigh"}
 		if provider == pipeline.ProviderGemini {
@@ -129,9 +119,13 @@ func cloudEditor(draft *selection) (fyne.CanvasObject, func() error) {
 		}
 		limit.SetText(strconv.Itoa(choice.MaxTokens))
 		concurrency.SetText(strconv.Itoa(choice.Concurrency))
-		cpl.SetChecked(choice.PromptCPL)
+		if choice.PromptCPL {
+			cpl.SetSelectedIndex(1)
+		} else {
+			cpl.SetSelectedIndex(0)
+		}
 	}
-	populate(p)
+	populate(draft.Cloud)
 	service := func() string {
 		for _, id := range providers {
 			if providerName(id) == route.Selected {
@@ -204,12 +198,13 @@ func cloudEditor(draft *selection) (fyne.CanvasObject, func() error) {
 	level.OnChanged = func(string) { custom() }
 	limit.OnChanged = func(string) { custom() }
 	concurrency.OnChanged = func(string) { custom() }
-	cpl.OnChanged = func(bool) { custom() }
-	form := widget.NewForm(
-		widget.NewFormItem("Preset", preset), widget.NewFormItem("Provider", route), widget.NewFormItem("Model ID", model),
-		widget.NewFormItem("Reasoning", level), widget.NewFormItem("Concurrency", concurrency), widget.NewFormItem("Max output tokens", limit),
-	)
-	return container.NewVBox(form, widget.NewSeparator(), cpl), func() error {
+	p.cloudProvider = service
+	cpl.OnChanged = func(string) { custom() }
+	form := stack(9, columns(labeled("Preset", preset), labeled("Provider", route)), labeled("Model ID", model), labeled("Reasoning", level),
+		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", limit)),
+		inset(6, 4, 0, 0, widget.NewSeparator()), bold("Subtitle layout"),
+		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help)
+	return form, func() error {
 		if level.Selected == "" {
 			return fmt.Errorf("choose a reasoning level for this provider")
 		}
@@ -217,7 +212,7 @@ func cloudEditor(draft *selection) (fyne.CanvasObject, func() error) {
 		if effort == modelDefault {
 			effort = ""
 		}
-		choice := cloudChoice{service(), strings.TrimSpace(model.Text), effort, integer(concurrency), integer(limit), cpl.Checked}
+		choice := cloudChoice{service(), strings.TrimSpace(model.Text), effort, integer(concurrency), integer(limit), cpl.SelectedIndex() == 1}
 		cfg, err := choice.config()
 		if err != nil {
 			return err
@@ -233,6 +228,9 @@ func cloudEditor(draft *selection) (fyne.CanvasObject, func() error) {
 
 func fileField(w fyne.Window, e *widget.Entry) fyne.CanvasObject {
 	return container.NewBorder(nil, nil, nil, widget.NewButtonWithIcon("", theme.FolderOpenIcon(), func() {
+		if e.Disabled() {
+			return
+		}
 		dialog.ShowFileOpen(func(f fyne.URIReadCloser, err error) {
 			if err != nil {
 				dialog.ShowError(err, w)
@@ -267,7 +265,7 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 	extra := widget.NewMultiLineEntry()
 	extra.SetMinRowsVisible(3)
 	extra.SetPlaceHolder("One argument per line")
-	auto := widget.NewCheck("Start llama.cpp automatically", nil)
+	auto := options([]string{"Managed llama.cpp", "External server"}, "Managed llama.cpp")
 	stay := widget.NewCheck("Keep loaded until FoCST closes", nil)
 	mtp := widget.NewCheck("Use MTP", nil)
 	gpu := widget.NewCheck("Require all layers on GPU", nil)
@@ -286,14 +284,13 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 		}
 		return s.Selected
 	}
-	paths := widget.NewForm(widget.NewFormItem("Server", fileField(w, bin)), widget.NewFormItem("Model", fileField(w, gguf)), widget.NewFormItem("MTP", container.NewBorder(nil, nil, mtp, nil, fileField(w, mtpPath))))
-	settings := container.NewGridWithColumns(2,
-		widget.NewForm(widget.NewFormItem("Context", ctx), widget.NewFormItem("KV cache", cache)),
-		widget.NewForm(widget.NewFormItem("Slots", slots), widget.NewFormItem("Reasoning", reasoning)))
-	advanced := widget.NewAccordion(widget.NewAccordionItem("Advanced options", container.NewVBox(
-		widget.NewForm(widget.NewFormItem("Flash attention", flash), widget.NewFormItem("Port", port), widget.NewFormItem("Load timeout (s)", timeout), widget.NewFormItem("GPU layers", layers), widget.NewFormItem("Extra arguments", extra)), gpu, stay)))
-	managed := container.NewVBox(paths, settings, advanced)
-	external := widget.NewForm(widget.NewFormItem("Server URL", endpoint))
+	advanced := widget.NewAccordion(widget.NewAccordionItem("Server options", stack(7,
+		labeled("Executable", fileField(w, bin)), columns(labeled("KV cache", cache), labeled("Reasoning", reasoning)),
+		columns(labeled("Port", port), labeled("Load timeout · seconds", timeout)), columns(labeled("Flash attention", flash), labeled("GPU layers", layers)),
+		gpu, stay, labeled("Extra arguments", extra))))
+	mtpFile := fileField(w, mtpPath)
+	managed := stack(8, labeled("GGUF model", fileField(w, gguf)), columns(labeled("Context size · tokens", ctx), labeled("Parallel slots", slots)), container.NewBorder(nil, nil, mtp, nil, mtpFile), advanced)
+	external := labeled("Server URL", endpoint)
 	status := widget.NewLabel("")
 	start := widget.NewButtonWithIcon("Start server", theme.MediaPlayIcon(), nil)
 	stop := widget.NewButtonWithIcon("Stop", theme.MediaStopIcon(), nil)
@@ -323,7 +320,7 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 	footer.Add(logButton)
 	footer.Add(status)
 	update := func() {
-		if auto.Checked {
+		if auto.SelectedIndex() == 0 {
 			managed.Show()
 			external.Hide()
 			start.SetText("Start server")
@@ -354,9 +351,9 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 			stop.Hide()
 		}
 	}
-	auto.OnChanged = func(bool) { update() }
-	gpu.OnChanged = auto.OnChanged
-	mtp.OnChanged = auto.OnChanged
+	auto.OnChanged = func(string) { update() }
+	gpu.OnChanged = func(bool) { update() }
+	mtp.OnChanged = gpu.OnChanged
 	load := func(id string) {
 		p, ok := profiles[id]
 		if !ok {
@@ -380,7 +377,11 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 		}
 		layers.SetText(l.GPULayers)
 		extra.SetText(strings.Join(l.ExtraArgs, "\n"))
-		auto.SetChecked(l.Mode == llamaserver.ModeStart)
+		if l.Mode == llamaserver.ModeStart {
+			auto.SetSelectedIndex(0)
+		} else {
+			auto.SetSelectedIndex(1)
+		}
 		stay.SetChecked(p.StayLoaded)
 		mtp.SetChecked(l.MTP)
 		gpu.SetChecked(l.GPUOnly)
@@ -424,7 +425,7 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 			}
 		}
 		l.BaseURL = llamaserver.BaseURL(l.Host, l.Port)
-		if !auto.Checked {
+		if auto.SelectedIndex() != 0 {
 			l.Mode = llamaserver.ModeExternal
 			l.BaseURL = strings.TrimSpace(endpoint.Text)
 		}
@@ -490,9 +491,9 @@ func (a *focstApp) localEditor(w fyne.Window, draft *selection, footer *fyne.Con
 	start.OnTapped = func() { run(false) }
 	stop.OnTapped = func() { run(true) }
 	copyProfile := widget.NewButtonWithIcon("Duplicate", theme.ContentCopyIcon(), func() { name.SetText(name.Text + " copy"); w.Canvas().Focus(name) })
-	body := container.NewVBox(container.NewBorder(nil, nil, nil, copyProfile, picked),
-		widget.NewForm(widget.NewFormItem("Profile name", name), widget.NewFormItem("Model ID", alias)), auto, external,
-		container.NewGridWithColumns(2, widget.NewForm(widget.NewFormItem("Concurrency", concurrency)), widget.NewForm(widget.NewFormItem("Max output", tokens))), managed)
+	body := stack(8, columns(labeled("Profile", picked), labeled("Server", auto)),
+		columns(labeled("Profile name", container.NewBorder(nil, nil, nil, copyProfile, name)), labeled("Model ID", alias)), external, managed,
+		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)))
 	return body, func() error {
 		id, p, err := read()
 		if err != nil {

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -23,55 +22,62 @@ import (
 	"github.com/oukeidos/focst/internal/translator"
 )
 
-var errOpenAIKeyMissing = errors.New("openai api key is required")
+type extractionRequest struct {
+	provider, model, workType, title, year, source, target string
+	limit                                                  int
+}
 
-func (a *focstApp) startNameExtraction(workType, title, year string, parent fyne.Window, onDone func(map[string]string, error)) {
+func (r extractionRequest) extract(ctx context.Context, cfg pipeline.Config) (map[string]string, error) {
+	var result []names.CharacterMapping
+	var err error
+	switch r.provider {
+	case pipeline.ProviderOpenRouter:
+		cfg.Model, cfg.MaxTokens = r.model, r.limit
+		client := pipeline.NewOpenRouterClient(cfg)
+		result, _, err = names.NewRouterExtractor(client).Extract(ctx, r.workType, r.title, r.year, r.limit, r.source, r.target)
+	case pipeline.ProviderOpenAI:
+		client := openai.NewClient(cfg.APIKey, metadata.DefaultOpenAINamesModel)
+		result, _, err = names.NewExtractor(client).Extract(ctx, r.workType, r.title, r.year, r.limit, r.source, r.target)
+	default:
+		return nil, fmt.Errorf("choose an extraction provider")
+	}
+	if err != nil {
+		return nil, err
+	}
+	mapping := make(map[string]string, len(result))
+	for _, m := range result {
+		mapping[m.Source] = m.Target
+	}
+	return mapping, nil
+}
+
+func (a *focstApp) startNameExtraction(r extractionRequest, parent fyne.Window, onDone func(map[string]string, error)) {
 	if a.busy() {
 		onDone(nil, fmt.Errorf("wait for the current job"))
 		return
 	}
-	key := a.serviceKey("openai")
+	key := a.serviceKey(r.provider)
 	if key == "" {
-		a.safeDo("ops.names.no_key_dialog", func() {
-			dialog.ShowInformation("No API Key", "Please save an OpenAI Key in the Keys tab first.", parent)
-		})
-		a.safeDo("ops.names.no_key_done", func() {
-			onDone(nil, errOpenAIKeyMissing)
-		})
+		onDone(nil, fmt.Errorf("add a %s key in API keys first", providerName(r.provider)))
 		return
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
-	cancelID := a.setActiveCancel(cancel)
-
+	id := a.setActiveCancel(cancel)
 	a.extracting = true
-	src, tgt, limit := a.config.SourceLang, a.config.TargetLang, a.config.ExtractionMaxTokens
 	a.workers.Add(1)
 	a.safeGo("ops.names.extract", func() {
 		defer a.workers.Done()
 		defer cancel()
-		defer a.safeDo("names.finished", func() { a.extracting = false })
-		defer a.clearActiveCancel(cancelID)
-		client := openai.NewClient(key, metadata.DefaultOpenAINamesModel)
-		ex := names.NewExtractor(client)
-
-		res, _, err := ex.Extract(ctx, workType, title, year, limit, src, tgt)
-		if errors.Is(err, context.Canceled) {
-			return
+		defer a.clearActiveCancel(id)
+		mapping, err := r.extract(ctx, pipeline.Config{APIKey: key})
+		if ctx.Err() != nil {
+			err = ctx.Err()
 		}
-
-		mapping := make(map[string]string)
-		if err == nil {
-			for _, m := range res {
-				mapping[m.Source] = m.Target
-			}
-		}
-
 		a.safeDo("ops.names.done", func() {
-			if err != nil && isModelNotFound(err) {
-				dialog.ShowError(fmt.Errorf("Model not found or no access. Please choose a different model in Settings."), parent)
+			a.extracting = false
+			if a.currentSettingsWin == parent && !a.closing {
+				onDone(mapping, err)
 			}
-			onDone(mapping, err)
 		})
 	})
 }
@@ -134,15 +140,14 @@ func (a *focstApp) startTranslation(input string) {
 	if err != nil {
 		a.showSettingsWindow()
 		a.pendingInput = input
-		a.settingsTabs.SelectIndex(0)
+		a.panel.selectPage("Translation")
 		dialog.ShowError(err, a.currentSettingsWin)
 		return
 	}
 	cfg.InputPath = input
 	cfg.OutputPath = srt.GenerateOutputPath(input, language.Languages[c.TargetLang].Code)
 	cfg.SourceLang, cfg.TargetLang = c.SourceLang, c.TargetLang
-	cfg.ChunkSize, cfg.ContextSize = c.ChunkSize, c.ContextSize
-	cfg.SentenceAwareChunks = true
+	c.applyAdvanced(&cfg)
 	cfg.NoPreprocess, cfg.NoLangPreprocess = c.NoPreprocess, c.NoLangPreprocess
 	cfg.NoPostprocess, cfg.NoLangPostprocess = c.NoPostprocess, c.NoLangPostprocess
 	cfg.NamesMapping = maps.Clone(c.NamesMapping)

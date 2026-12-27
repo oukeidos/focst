@@ -9,6 +9,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
+
 	"github.com/oukeidos/focst/internal/auth"
 	"github.com/oukeidos/focst/internal/pipeline"
 	"github.com/zalando/go-keyring"
@@ -78,43 +79,74 @@ func (a *focstApp) withKey(service, file string, start func(string)) {
 }
 
 func (a *focstApp) keyTab(w fyne.Window) (fyne.CanvasObject, func()) {
-	entries := map[string]*widget.Entry{}
-	labels := map[string]*widget.Label{}
-	form := widget.NewForm()
-	for _, svc := range providers {
-		e := widget.NewPasswordEntry()
-		e.SetPlaceHolder("Enter new key")
-		entries[svc] = e
-		labels[svc] = widget.NewLabel("")
-		form.Append(providerName(svc), container.NewVBox(e, labels[svc]))
-	}
+	body := stack(12, bold("System keychain"))
+	var refreshers []func()
 	refresh := func() {
-		for _, svc := range providers {
-			status := "Not saved"
-			if auth.GetStatus(svc) {
-				status = "Saved in keychain"
-			}
-			if a.keys[svc] != "" {
-				status = "In use for this session"
-			}
-			labels[svc].SetText(status)
+		for _, f := range refreshers {
+			f()
 		}
 	}
-	save := widget.NewButton("Save keys", func() {
-		keys := map[string]string{}
-		for svc, e := range entries {
-			keys[svc] = e.Text
+	for _, svc := range providers {
+		name := providerName(svc)
+		status := widget.NewLabel("")
+		edit := widget.NewButton("Add key", nil)
+		del := smallButton("Delete", func() {
+			dialog.ShowConfirm("Delete "+name+" key", "Remove this key from the keychain and this session?", func(ok bool) {
+				if !ok {
+					return
+				}
+				err := auth.DeleteKey(svc)
+				if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+					dialog.ShowError(err, w)
+					return
+				}
+				delete(a.keys, svc)
+				refresh()
+			}, w)
+		})
+		edit.OnTapped = func() {
+			e := widget.NewPasswordEntry()
+			e.SetPlaceHolder("New API key")
+			dialog.ShowForm(name+" API key", "Save", "Cancel", []*widget.FormItem{widget.NewFormItem("Key", e)}, func(ok bool) {
+				key := strings.TrimSpace(e.Text)
+				e.SetText("")
+				if !ok {
+					return
+				}
+				if key == "" {
+					dialog.ShowError(fmt.Errorf("enter a key for %s", name), w)
+					return
+				}
+				_, err := saveKeysToKeychain(map[string]string{svc: key}, auth.SaveKey)
+				if err != nil {
+					dialog.ShowError(err, w)
+					return
+				}
+				delete(a.keys, svc)
+				refresh()
+			}, w)
 		}
-		saved, err := saveKeysToKeychain(keys, auth.SaveKey)
-		for svc := range saved {
-			entries[svc].SetText("")
-			delete(a.keys, svc)
-		}
-		refresh()
-		if err != nil {
-			dialog.ShowError(err, w)
-		}
-	})
+		refreshers = append(refreshers, func() {
+			saved := auth.GetStatus(svc)
+			session := a.keys[svc] != ""
+			if session {
+				status.SetText("In use for this session")
+			} else if saved {
+				status.SetText("Saved in keychain")
+			} else {
+				status.SetText("Not set")
+			}
+			if saved || session {
+				edit.SetText("Replace")
+				del.Show()
+			} else {
+				edit.SetText("Add key")
+				del.Hide()
+			}
+		})
+		body.Add(widget.NewSeparator())
+		body.Add(container.NewBorder(nil, nil, stack(0, bold(name), status), container.NewCenter(container.NewHBox(del, edit))))
+	}
 	reset := widget.NewButton("Reset all keys", func() {
 		dialog.ShowConfirm("Reset keys", "Delete all three service keys from the keychain and this session?", func(ok bool) {
 			if !ok {
@@ -122,17 +154,16 @@ func (a *focstApp) keyTab(w fyne.Window) (fyne.CanvasObject, func()) {
 			}
 			err := resetKeysInKeychain(auth.DeleteKey)
 			clear(a.keys)
-			for _, e := range entries {
-				e.SetText("")
-			}
+
 			refresh()
 			if err != nil {
 				dialog.ShowError(err, w)
 			}
 		}, w)
 	})
-	save.Importance = widget.HighImportance
-	return container.NewPadded(container.NewVBox(widget.NewLabelWithStyle("API keys", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), form, container.NewHBox(save, reset))), refresh
+	body.Add(widget.NewSeparator())
+	body.Add(caption("Keys are stored in the system keychain. Replacing a key also clears its session override."))
+	return page("API keys", nil, container.NewVScroll(body), container.NewHBox(reset)), refresh
 }
 
 func saveKeysToKeychain(keys map[string]string, save func(string, string) error) (map[string]bool, error) {

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Redesigned GUI settings, added OpenRouter name extraction and chunk, retry and timeout controls, and separated New translation from Resume after stopping.
+
 - Added System, Light and Dark themes and adjustable UI scaling in GUI settings. Changes apply immediately and persist across launches.
 
 - Added shared translation presets, custom model IDs and local llama.cpp profiles, redesigned the GUI with a single progress ring, and enabled CLI and GUI jobs to resume each other’s v8 sessions.

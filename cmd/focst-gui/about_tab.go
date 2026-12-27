@@ -17,19 +17,14 @@ import (
 const githubURL = "https://github.com/oukeidos/focst"
 
 func buildAboutTab(w fyne.Window) fyne.CanvasObject {
-	aboutSection := container.NewVBox(
-		widget.NewLabelWithStyle("About", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewForm(
-			widget.NewFormItem("App", widget.NewLabel("focst")),
-			widget.NewFormItem("Version", widget.NewLabel(version.Version)),
-			widget.NewFormItem("Commit", widget.NewLabel(version.Commit)),
-			widget.NewFormItem("Build", widget.NewLabel(version.BuildDate)),
-			widget.NewFormItem("Copyright", widget.NewLabel("(c) 2026 oukeidos")),
-			widget.NewFormItem("Links", buildLinksRow()),
-		),
-	)
-
-	viewLicenseBtn := widget.NewButton("View LICENSE", func() {
+	row := func(label, value string) fyne.CanvasObject {
+		text := widget.NewLabel(value)
+		text.Selectable = true
+		return container.NewBorder(nil, nil, bold(label), text)
+	}
+	aboutSection := stack(12, container.NewHBox(logo(54), stack(0, heading("FoCST"), widget.NewLabel("Format Constrained Subtitle Translator"))),
+		widget.NewSeparator(), row("Version", version.Version), row("Commit", version.Commit), row("Build date", version.BuildDate), row("Copyright", "© 2026 oukeidos"))
+	viewLicenseBtn := widget.NewButton("License", func() {
 		text := licenses.LicenseText()
 		if strings.TrimSpace(text) == "" {
 			dialog.ShowError(fmt.Errorf("embedded LICENSE is empty; run scripts/collect_third_party_licenses.py"), w)
@@ -38,7 +33,7 @@ func buildAboutTab(w fyne.Window) fyne.CanvasObject {
 		showTextDialog(w, "LICENSE", text)
 	})
 
-	viewNoticesBtn := widget.NewButton("View THIRD_PARTY_NOTICES", func() {
+	viewNoticesBtn := widget.NewButton("Third-party notices", func() {
 		text := licenses.NoticesText()
 		if strings.TrimSpace(text) == "" {
 			dialog.ShowError(fmt.Errorf("embedded THIRD_PARTY_NOTICES is empty; run scripts/collect_third_party_licenses.py"), w)
@@ -47,7 +42,7 @@ func buildAboutTab(w fyne.Window) fyne.CanvasObject {
 		showTextDialog(w, "Third-Party Notices", text)
 	})
 
-	fullLicensesBtn := widget.NewButton("Open Full License Bundle", func() {
+	fullLicensesBtn := widget.NewButton("Full license bundle", func() {
 		text := licenses.FullText()
 		if strings.TrimSpace(text) == "" {
 			dialog.ShowError(fmt.Errorf("embedded THIRD_PARTY_LICENSES_FULL is empty; run scripts/collect_third_party_licenses.py"), w)
@@ -56,7 +51,7 @@ func buildAboutTab(w fyne.Window) fyne.CanvasObject {
 		showTextDialog(w, "Full Third-Party Licenses", text)
 	})
 
-	viewDisclaimerBtn := widget.NewButton("View Disclaimer", func() {
+	viewDisclaimerBtn := widget.NewButton("Disclaimer", func() {
 		text := licenses.DisclaimerText()
 		if strings.TrimSpace(text) == "" {
 			dialog.ShowError(fmt.Errorf("embedded DISCLAIMER is empty; run scripts/collect_third_party_licenses.py"), w)
@@ -65,24 +60,9 @@ func buildAboutTab(w fyne.Window) fyne.CanvasObject {
 		showTextDialog(w, "Disclaimer", text)
 	})
 
-	licensesSection := container.NewVBox(
-		widget.NewLabelWithStyle("Licenses", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		container.NewHBox(viewLicenseBtn, viewNoticesBtn),
-		fullLicensesBtn,
-	)
-
-	disclaimerSection := container.NewVBox(
-		widget.NewLabelWithStyle("Disclaimer", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		viewDisclaimerBtn,
-	)
-
-	return container.NewPadded(container.NewVScroll(container.NewVBox(
-		aboutSection,
-		widget.NewSeparator(),
-		licensesSection,
-		widget.NewSeparator(),
-		disclaimerSection,
-	)))
+	links := stack(8, buildLinksRow(), columns(viewLicenseBtn, viewNoticesBtn), columns(fullLicensesBtn, viewDisclaimerBtn))
+	body := stack(16, aboutSection, widget.NewAccordion(widget.NewAccordionItem("Project & licenses", links)))
+	return page("About", nil, container.NewVScroll(body), nil)
 }
 
 func buildLinksRow() fyne.CanvasObject {

@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
@@ -70,11 +70,7 @@ func scaleLabel(percent int) string {
 }
 
 func (a *focstApp) appearanceTab(w fyne.Window) fyne.CanvasObject {
-	title := widget.NewLabelWithStyle("Appearance", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	modes := widget.NewRadioGroup([]string{systemTheme, lightTheme, darkTheme}, nil)
-	modes.Horizontal = true
-	modes.Required = true
-	modes.SetSelected(a.appearance.mode)
+	modes := segments([]string{systemTheme, lightTheme, darkTheme}, a.appearance.mode, nil)
 	choices := []string{scaleLabel(0)}
 	for n := minScale; n <= maxScale; n += scaleStep {
 		choices = append(choices, scaleLabel(n))
@@ -82,7 +78,7 @@ func (a *focstApp) appearanceTab(w fyne.Window) fyne.CanvasObject {
 	scale := options(choices, scaleLabel(a.appearance.percent))
 	update := func(string) {
 		next := a.appearance
-		next.mode = modes.Selected
+		next.mode = modes.value
 		next.percent = 0
 		if index := scale.SelectedIndex(); index > 0 {
 			next.percent = minScale + (index-1)*scaleStep
@@ -110,13 +106,10 @@ func (a *focstApp) appearanceTab(w fyne.Window) fyne.CanvasObject {
 		prefs.SetString("AppearanceTheme", next.mode)
 		prefs.SetInt("AppearanceScale", next.percent)
 	}
-	modes.OnChanged = update
+	modes.changed = update
 	scale.OnChanged = update
-	form := widget.NewForm(
-		widget.NewFormItem("Theme", container.NewHBox(modes)),
-		widget.NewFormItem("UI scale", container.NewHBox(scale)),
-	)
-	help := widget.NewLabel("Auto uses the default display settings. Percentages scale the entire interface relative to the display scale.")
-	help.Wrapping = fyne.TextWrapWord
-	return container.New(layout.NewCustomPaddedLayout(12, 12, 16, 16), container.NewVBox(title, widget.NewSeparator(), form, help))
+	preview := container.NewCenter(stack(6, bold(a.routeLabel()), container.NewCenter(widget.NewLabel(strings.ToUpper(a.config.SourceLang+"  →  "+a.config.TargetLang)))))
+	body := stack(16, labeled("Theme", modes.box), widget.NewSeparator(), labeled("UI scale", scale),
+		caption("Changes apply immediately to FoCST. Auto follows the display scale."), widget.NewSeparator(), bold("Preview"), preview)
+	return page("Appearance", nil, container.NewVScroll(body), nil)
 }

@@ -35,20 +35,19 @@ func TestAppearanceControls(t *testing.T) {
 	}
 	a.showSettingsWindow()
 	defer a.currentSettingsWin.Close()
-	var tab *fyne.Container
-	for _, item := range a.settingsTabs.Items {
-		if item.Text == "Appearance" {
-			a.settingsTabs.Select(item)
-			tab = item.Content.(*fyne.Container)
+	a.panel.selectPage("Appearance")
+	tab := a.panel.pages["Appearance"]
+	modes := func(label string) {
+		for _, btn := range widgets[*widget.Button](tab) {
+			if btn.Text == label {
+				btn.OnTapped()
+				return
+			}
 		}
+		t.Fatal("theme option not found", label)
 	}
-	if tab == nil {
-		t.Fatal("missing appearance tab")
-	}
-	fields := tab.Objects[0].(*fyne.Container).Objects[2].(*widget.Form).Items
-	modes := fields[0].Widget.(*fyne.Container).Objects[0].(*widget.RadioGroup)
-	scale := fields[1].Widget.(*fyne.Container).Objects[0].(*widget.Select)
-	modes.SetSelected(darkTheme)
+	scale := widgets[*widget.Select](tab)[0]
+	modes(darkTheme)
 	scale.SetSelected("150%")
 	saved := loadAppearance(p)
 	if saved.mode != darkTheme || saved.percent != 150 || os.Getenv("FYNE_SCALE") != "1.5" {
@@ -58,14 +57,14 @@ func TestAppearanceControls(t *testing.T) {
 	if !a.home.orbit.frame.dark {
 		t.Fatal("orbit did not follow dark mode")
 	}
-	modes.SetSelected(lightTheme)
+	modes(lightTheme)
 	scale.SetSelected("70%")
 	a.home.orbit.Refresh()
 	if a.home.orbit.frame.dark || os.Getenv("FYNE_SCALE") != "0.7" {
 		t.Fatal(a.appearance)
 	}
 	scale.SetSelected("Auto")
-	modes.SetSelected(systemTheme)
+	modes(systemTheme)
 	if os.Getenv("FYNE_SCALE") != "1.15" || p.Int("AppearanceScale") != 0 || p.String("AppearanceTheme") != systemTheme {
 		t.Fatal(a.appearance)
 	}

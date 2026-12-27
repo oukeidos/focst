@@ -24,8 +24,10 @@ type AppConfig struct {
 	NamesMapping map[string]string
 
 	// Advanced Settings
-	ChunkSize   int
-	ContextSize int
+	ChunkSize, ContextSize, MinCues, MaxCues int
+	FixedChunks                              bool
+	Attempts, TimeoutSeconds                 int
+	NamesProvider, NamesModel                string
 
 	NoPreprocess        bool
 	NoPostprocess       bool
@@ -50,13 +52,20 @@ func (a *focstApp) loadConfig() {
 	a.config.NamesMapping = make(map[string]string)
 
 	// Advanced
+	a.config.loadOptions(prefs)
 	a.config.ChunkSize = prefs.IntWithFallback("ChunkSize", 100)
+	if a.config.ChunkSize < 1 {
+		a.config.ChunkSize = 100
+	}
 	if a.config.ChunkSize > maxChunkSizeGUI {
 		logger.Warn("Chunk size clamped", "requested", a.config.ChunkSize, "effective", maxChunkSizeGUI)
 		a.config.ChunkSize = maxChunkSizeGUI
 		prefs.SetInt("ChunkSize", a.config.ChunkSize)
 	}
 	a.config.ContextSize = prefs.IntWithFallback("ContextSize", 5)
+	if a.config.ContextSize < 0 {
+		a.config.ContextSize = 5
+	}
 	if a.config.ContextSize > maxContextSizeGUI {
 		logger.Warn("Context size clamped", "requested", a.config.ContextSize, "effective", maxContextSizeGUI)
 		a.config.ContextSize = maxContextSizeGUI
@@ -67,6 +76,9 @@ func (a *focstApp) loadConfig() {
 	a.config.NoLangPreprocess = prefs.BoolWithFallback("NoLangPreprocess", false)
 	a.config.NoLangPostprocess = prefs.BoolWithFallback("NoLangPostprocess", false)
 	a.config.ExtractionMaxTokens = prefs.IntWithFallback("ExtractionMaxTokens", 16384)
+	if a.config.ExtractionMaxTokens < 1 {
+		a.config.ExtractionMaxTokens = 16384
+	}
 	if a.config.ExtractionMaxTokens > maxExtractionTokens {
 		logger.Warn("Extraction max tokens clamped", "requested", a.config.ExtractionMaxTokens, "effective", maxExtractionTokens)
 		a.config.ExtractionMaxTokens = maxExtractionTokens
@@ -106,6 +118,7 @@ func (a *focstApp) saveConfig() {
 	prefs.SetString("LastDict", a.config.LastDict)
 
 	// Advanced
+	a.config.saveOptions(prefs)
 	prefs.SetInt("ChunkSize", a.config.ChunkSize)
 	prefs.SetInt("ContextSize", a.config.ContextSize)
 	prefs.SetBool("NoPreprocess", a.config.NoPreprocess)

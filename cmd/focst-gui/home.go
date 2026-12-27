@@ -25,11 +25,11 @@ import (
 )
 
 type homeView struct {
-	body                          *fyne.Container
-	orbit                         *orbitView
-	model, action, settings, more *widget.Button
-	name, info                    *widget.Label
-	anim                          *fyne.Animation
+	body, foot                           *fyne.Container
+	orbit                                *orbitView
+	model, action, settings, more, fresh *widget.Button
+	name, info                           *widget.Label
+	anim                                 *fyne.Animation
 }
 
 type jobView struct {
@@ -73,8 +73,6 @@ func (a *focstApp) setupUI() {
 		}
 		if a.state == StateIdle {
 			a.showFilePicker()
-		} else {
-			a.display(StateIdle)
 		}
 	})
 	h.model = smallButton("", a.quickMenu)
@@ -83,6 +81,11 @@ func (a *focstApp) setupUI() {
 	h.more = smallButton("", a.jobDetails)
 	h.more.SetIcon(theme.InfoIcon())
 	h.action = smallButton("", a.homeAction)
+	h.fresh = smallButton("New translation", func() {
+		if !a.busy() {
+			a.display(StateIdle)
+		}
+	})
 	h.name = widget.NewLabel("")
 	h.info = widget.NewLabel("")
 	for _, l := range []*widget.Label{h.name, h.info} {
@@ -91,9 +94,9 @@ func (a *focstApp) setupUI() {
 	}
 	h.info.Importance = widget.MediumImportance
 	head := container.NewStack(container.NewCenter(h.model), container.NewHBox(layout.NewSpacer(), h.settings))
-	foot := container.NewStack(container.NewCenter(h.action), container.NewHBox(layout.NewSpacer(), h.more))
+	h.foot = container.NewHBox(layout.NewSpacer(), h.fresh, h.action, layout.NewSpacer(), h.more)
 	h.body = container.NewVBox(layout.NewSpacer(), container.NewCenter(h.orbit), h.name, h.info, layout.NewSpacer())
-	body := container.NewBorder(head, foot, nil, nil, h.body)
+	body := container.NewBorder(head, h.foot, nil, nil, h.body)
 	a.window.SetContent(container.NewPadded(body))
 	a.display(StateIdle)
 }
@@ -139,6 +142,9 @@ func (a *focstApp) refreshIdle() {
 	if a.config.LastDict != "" && a.config.LastDict != emptyDictionaryName {
 		h.info.Show()
 		h.info.SetText(shorten(a.config.LastDict, 30))
+	} else if len(a.config.NamesMapping) > 0 {
+		h.info.Show()
+		h.info.SetText("Session dictionary")
 	}
 }
 
@@ -194,7 +200,7 @@ func (a *focstApp) homeAction() {
 	switch a.state {
 	case StateIdle:
 		a.showSettingsWindow()
-		a.settingsTabs.SelectIndex(2)
+		a.panel.selectPage("Languages")
 	case StateProcessing:
 		if a.job != nil && !a.job.stopping {
 			a.job.stopping = true
@@ -218,9 +224,13 @@ func (a *focstApp) display(state AppState) {
 		h.anim = nil
 	}
 	a.state = state
+	defer h.foot.Refresh()
 	o := h.orbit
 	o.frame = orbitFrame{state: state}
 	h.more.Hide()
+	h.fresh.Hide()
+	h.action.Importance = widget.LowImportance
+	h.action.Refresh()
 	if state == StateIdle {
 		a.job = nil
 		a.refreshIdle()
@@ -260,6 +270,8 @@ func (a *focstApp) display(state AppState) {
 	h.more.Show()
 	h.action.SetText("New translation")
 	if j.log != "" {
+		h.fresh.Show()
+		h.action.Importance = widget.HighImportance
 		h.action.SetText("Resume")
 	}
 	o.frame.progress = float64(len(j.done)) / float64(max(j.total, 1))

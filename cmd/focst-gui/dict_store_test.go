@@ -20,7 +20,7 @@ func TestSaveDictionaryWritesFile(t *testing.T) {
 		},
 	}
 	savePath := filepath.Join(tmp, "names.json")
-	if err := app.saveDictionary(savePath); err != nil {
+	if err := app.saveDictionary(savePath, app.config.NamesMapping); err != nil {
 		t.Fatalf("saveDictionary failed: %v", err)
 	}
 	data, err := os.ReadFile(savePath)
@@ -60,7 +60,7 @@ func TestSaveDictionaryRejectsSymlink(t *testing.T) {
 			NamesMapping: map[string]string{"a": "b"},
 		},
 	}
-	if err := app.saveDictionary(link); err == nil {
+	if err := app.saveDictionary(link, app.config.NamesMapping); err == nil {
 		t.Fatalf("expected error on symlink, got nil")
 	}
 

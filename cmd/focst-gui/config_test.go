@@ -45,15 +45,16 @@ func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 		{"Google", "gemini", "gemini-experimental", modelDefault},
 		{"OpenAI", "openai", "custom-version", "low"},
 	} {
-		s := loadSelection(p)
-		view, apply := cloudEditor(&s)
-		fields := view.(*fyne.Container).Objects[0].(*widget.Form).Items
-		preset := fields[0].Widget.(*widget.Select)
+		panel := &settingsPanel{draft: AppConfig{Selection: loadSelection(p), TargetLang: "ko"}}
+		s := &panel.draft.Selection
+		view, apply := cloudEditor(panel)
+		fields := widgets[*widget.Select](view)
+		preset := fields[0]
 		preset.SetSelected("Custom")
-		fields[1].Widget.(*widget.Select).SetSelected(tc.provider)
-		model := fields[2].Widget.(*widget.Entry)
+		fields[1].SetSelected(tc.provider)
+		model := widgets[*widget.Entry](view)[0]
 		model.SetText(tc.id)
-		fields[3].Widget.(*widget.Select).SetSelected(tc.level)
+		fields[2].SetSelected(tc.level)
 		if err := apply(); err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +66,7 @@ func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 		if err := apply(); err != nil || s.Cloud.Model != "openai/gpt-6-luna" {
 			t.Fatal(s, err)
 		}
-		a := &focstApp{config: AppConfig{Selection: s}}
+		a := &focstApp{config: AppConfig{Selection: *s}}
 		a.saveConfig()
 		saved := loadSelection(p)
 		if saved.Custom != original || saved.Cloud != s.Cloud {

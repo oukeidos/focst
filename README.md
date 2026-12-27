@@ -80,8 +80,10 @@ The GUI and CLI remember their own selections. They share local profiles and
 OS keychain entries for each provider. Existing GUI users keep their saved
 Google model and compatible thinking level.
 
-Name extraction is a separate web search. It uses
-OpenAI (`gpt-6.2-sol`) in the GUI and by default in the CLI. The CLI also supports
+Name extraction is a separate web search. **Names → Extract** lets you choose
+OpenRouter or OpenAI independently of translation. New GUI installations start
+with OpenRouter. Existing GUI translation settings retain OpenAI for names.
+The CLI defaults to OpenAI (`gpt-6.2-sol`) and also supports
 `names --service openrouter`, which defaults to `openai/gpt-6.2-sol`. Override
 the OpenRouter search model with `--model` or save it with
 `focst config set names-model MODEL_ID --mode openrouter`. This leaves the
@@ -91,7 +93,7 @@ translation model unchanged. Applying an existing `--names` file requires no sea
 
 - Choose **Settings → API keys** to save credentials in the OS keychain. You can also enter a key at the start of a cloud job. Leave **Save in keychain** unchecked to keep it in memory for that provider until the app closes.
 - GUI translation does not read API keys from the environment. An unavailable model or missing credential never triggers a switch to a different service.
-- Automatic name extraction needs an OpenAI key. Applying a saved dictionary works offline.
+- Automatic name extraction needs a key for its selected provider. Applying a saved dictionary works offline.
 
 ### CLI Setup (Advanced / Automation)
 
@@ -131,9 +133,9 @@ Costs and rate limits are your responsibility; check your provider dashboard.
 
 - Click the model name to choose a preset or saved local profile. Use the gear to open **Settings → Translation**.
 - For a cloud model, choose **Custom**, select the provider and type its **Model ID**. You can also edit the model field directly. Choose **Model default** to omit a reasoning setting. Choosing **none** sends an explicit value to supported providers. Availability depends on the provider and account.
-- Set concurrency, output budget and optional character limit guidance here. Click **Apply** to remember your selection. The most recent custom selection stays in the quick menu. Changes apply to the next job.
-- For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or turn off automatic startup and enter the server URL and model ID. See [Local server](#local-server).
-- Click the language pair to change the source and target. The default is Japanese → Korean.
+- Set concurrency and output budget here. **Characters per line** is off by default. Enabling it requests the target language’s default limit in the prompt without truncating the result. Click **Apply** to remember your selection. The most recent custom selection stays in the quick menu. Changes apply to the next job.
+- For local translation, choose **Local**, give the profile a name, then select a GGUF and llama-server or choose **External server** and enter the server URL and model ID. See [Local server](#local-server).
+- Click the language pair to change the source and target. Use **Swap languages** to reverse the pair. The default is Japanese → Korean. **Apply** saves Translation, Languages and Advanced together. Changing the language pair clears the active dictionary without deleting its file.
 - Click **+** or drop one subtitle file (.srt, .vtt, .ttml, .stl, .ssa, .ass). Only the first file is processed. While busy, the app ignores new drops.
 - The ring tracks completed chunks. The moving light indicates activity. The information button opens job details and the output folder.
 
@@ -148,22 +150,23 @@ effect immediately and are saved for future launches of FoCST.
 
 ### Stop and resume
 
-Use **Stop & save** during translation. Once saved, choose **Resume** or drop the recovery JSON to review the original provider, model and remaining chunks. Closing the main window also requests cancellation and waits for cleanup. Canceling before translation starts, a crash or a power loss may leave no recovery file.
+Use **Stop & save** during translation. Once saved, choose **Resume** or drop the recovery JSON to review the original provider, model and remaining chunks. **New translation** returns to the file picker screen and keeps the recovery file. Closing the main window also requests cancellation and waits for cleanup. Canceling before translation starts, a crash or a power loss may leave no recovery file.
 
 ### Dictionary (Name Mapping)
 
 - Optional feature to improve name consistency.
 - Create, load, overwrite, or delete dictionaries in the GUI.
 - The GUI asks for confirmation before overwriting a dictionary file.
-- Name extraction uses the OpenAI key in the API keys tab.
+- **Names → Extract** uses web search and medium reasoning. OpenAI uses `gpt-6.2-sol`. OpenRouter defaults to `openai/gpt-6.2-sol` and accepts custom models that support the required search and response format. Set the output budget here. Search can incur API charges.
+- Review extracted names in **Dictionary**. Choose **Use for session** to apply edits in memory, **Save as new** to create a dictionary or **Overwrite** to update a selected file.
 - Dictionaries are stored in `~/.focst/names/`.
 - On Windows, uninstalling FoCST does not delete these dictionary files.
 
 ### Advanced Tab
 
-- Chunk size and number of context cues
-- Preprocess and postprocess toggles (full or language-specific)
-- Max output tokens for name extraction
+- Set the target chunk size (1–200 cues) and context on each side (0–20). Sentence-aware mode adjusts boundaries offline. Empty minimum and maximum fields use the target minus and plus 10, bounded to 1–200. Turn it off for fixed chunks.
+- Set the maximum attempts per translation request, including the first attempt. Leave it empty for the provider default. OpenRouter and Local support a timeout in seconds. Empty or zero disables the timeout.
+- Control preprocessing, postprocessing and their language-specific rules. **Reset defaults** resets this tab when you click **Apply**.
 
 ### Output and Overwrite Policy
 

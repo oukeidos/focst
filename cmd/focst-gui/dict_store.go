@@ -103,20 +103,17 @@ func (a *focstApp) listDictionaryEntries(parent fyne.Window) []dictionaryEntry {
 	return entries
 }
 
+func (a *focstApp) matchesLanguages(entry dictionaryEntry) bool {
+	return entry.Name == emptyDictionaryName || entry.SourceLang != "" && entry.TargetLang != "" && entry.SourceLang == a.config.SourceLang && entry.TargetLang == a.config.TargetLang
+}
+
 func (a *focstApp) filterDictionaryEntries(entries []dictionaryEntry, showAll bool) []dictionaryEntry {
 	if showAll {
 		return entries
 	}
 	filtered := make([]dictionaryEntry, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Name == emptyDictionaryName {
-			filtered = append(filtered, entry)
-			continue
-		}
-		if entry.SourceLang == "" || entry.TargetLang == "" {
-			continue
-		}
-		if entry.SourceLang == a.config.SourceLang && entry.TargetLang == a.config.TargetLang {
+		if entry.Name == a.config.LastDict || a.matchesLanguages(entry) {
 			filtered = append(filtered, entry)
 		}
 	}
@@ -173,8 +170,8 @@ func toCharacterMappings(mapping map[string]string) []names.CharacterMapping {
 	return out
 }
 
-func (a *focstApp) saveDictionary(savePath string) error {
-	data, err := names.EncodeMappings(toCharacterMappings(a.config.NamesMapping), a.config.SourceLang, a.config.TargetLang)
+func (a *focstApp) saveDictionary(savePath string, mapping map[string]string) error {
+	data, err := names.EncodeMappings(toCharacterMappings(mapping), a.config.SourceLang, a.config.TargetLang)
 	if err != nil {
 		return err
 	}
