@@ -115,7 +115,7 @@ func TestWritingSystemSearchAndExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range catalog {
-		sample := scriptSample(s.Name)
+		sample := scriptSample(s.Name, func(rune) bool { return true })
 		if sample == "" {
 			t.Errorf("no sample for %s", s.Name)
 		}
@@ -155,5 +155,24 @@ func TestWritingSystemChipsFromPreferences(t *testing.T) {
 	press(t, p.content, "Han  ×")
 	if scripts.Selected != automaticScripts || app.Preferences().String("CleanupScripts") != "auto" {
 		t.Fatal("last chip did not restore automatic selection")
+	}
+}
+
+func TestScriptSampleFontCoverage(t *testing.T) {
+	for _, tc := range []struct{ name, glyphs, want string }{
+		{"Hiragana", "あいう", "あ い う"},
+		{"Hiragana", "いう", "い う"},
+		{"Hiragana", "かきく", "か き く"},
+		{"Hiragana", "ABC", ""},
+		{"Inherited", "◌", ""},
+		{"Inherited", "◌\u0301", "◌\u0301"},
+		{"Braille", "⠿", "⠿"},
+		{"Kawi", "", ""},
+		{"Kawi", "\U00011F04", "\U00011F04"},
+	} {
+		got := scriptSample(tc.name, func(r rune) bool { return strings.ContainsRune(tc.glyphs, r) })
+		if got != tc.want {
+			t.Errorf("%s with %q: got %q, want %q", tc.name, tc.glyphs, got, tc.want)
+		}
 	}
 }

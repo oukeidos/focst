@@ -34,7 +34,7 @@ func scriptGuidance(selected []string) string {
 
 // Prefer familiar examples. For the rest, derive samples from the same
 // Unicode tables that the detector uses, including supplementary planes.
-func scriptSample(name string) string {
+func preferredSample(name string) string {
 	switch name {
 	case "Hiragana":
 		return "あ い う"
@@ -57,12 +57,33 @@ func scriptSample(name string) string {
 	case "Inherited":
 		return "◌́ ◌̈ ◌̃"
 	}
-	table := unicode.Scripts[name]
+	return ""
+}
+
+func scriptSample(name string, hasGlyph func(rune) bool) string {
 	var letters []string
+	for _, example := range strings.Fields(preferredSample(name)) {
+		// Keep each dotted circle and its combining mark together.
+		if !strings.ContainsFunc(example, func(r rune) bool { return !hasGlyph(r) }) {
+			letters = append(letters, example)
+		}
+	}
+	if len(letters) > 0 {
+		return strings.Join(letters, " ")
+	}
+
+	// A font may cover a different part of the script than the preferred examples.
+	table := unicode.Scripts[name]
 	add := func(lo, hi, stride rune) {
 		for r := lo; r <= hi && len(letters) < 3; r += stride {
-			if unicode.IsLetter(r) {
+			if !hasGlyph(r) {
+				continue
+			}
+			switch {
+			case unicode.IsLetter(r), (name == "Braille" || name == "SignWriting") && unicode.IsSymbol(r) && r != '\u2800':
 				letters = append(letters, string(r))
+			case name == "Inherited" && unicode.IsMark(r) && hasGlyph('◌'):
+				letters = append(letters, "◌"+string(r))
 			}
 		}
 	}
@@ -105,13 +126,18 @@ func matchingScripts(query string, catalog []residue.Script) []string {
 }
 
 func chooseScripts(w fyne.Window, initial []string, changed func([]string)) {
+	samples := writingSystemSamples()
 	var catalog []residue.Script
 	for _, name := range residue.SupportedScripts() {
 		catalog = append(catalog, residue.Script{Name: name, Table: unicode.Scripts[name]})
 	}
 	selected := slices.Clone(initial)
 	search := widget.NewEntry()
-	search.SetPlaceHolder("Search by name or character, e.g. hira or 丸")
+	placeholder := "Search by name or character"
+	if strings.ContainsRune(samples["Han"], '丸') {
+		placeholder += ", e.g. hira or 丸"
+	}
+	search.SetPlaceHolder(placeholder)
 	count := bold("")
 	hint := caption("")
 	empty := container.NewCenter(widget.NewLabel("No matches. Try a name or paste a letter."))
@@ -139,7 +165,7 @@ func chooseScripts(w fyne.Window, initial []string, changed func([]string)) {
 		} else {
 			icon.SetResource(theme.CheckButtonIcon())
 		}
-		sample.SetText(scriptSample(name))
+		sample.SetText(samples[name])
 	})
 	refresh := func() {
 		matches := matchingScripts(search.Text, catalog)

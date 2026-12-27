@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- The writing system picker now shows examples supported by available fonts and leaves the example blank when none can be displayed. All writing systems remain searchable and selectable.
+
 - Replaced the GUI's custom writing system text field with a searchable multi-select picker. Search by name or paste text, preview example characters and remove individual selections. Existing settings and CLI syntax still work.
 
 - Added offline source text checks by default and optional cleanup across all four translation modes in the GUI and CLI. Cleanup preserves dialogue lines and reports matches, fixes, remaining cues, time and cost.
