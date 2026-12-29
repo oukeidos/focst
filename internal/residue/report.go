@@ -5,15 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/oukeidos/focst/internal/files"
 )
 
-func SaveMarkdownReport(path string, artifact Artifact, repairs []RepairRecord) error {
+func SaveMarkdownReport(path string, artifact Artifact, repairs []RepairRecord, overwrite bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return fmt.Errorf("failed to create residue report directory: %w", err)
 	}
-	return files.AtomicWrite(path, []byte(MarkdownReport(artifact, repairs)), 0600)
+	return writeOutput(path, []byte(MarkdownReport(artifact, repairs)), overwrite)
 }
 
 func MarkdownReport(artifact Artifact, repairs []RepairRecord) string {

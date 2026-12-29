@@ -40,39 +40,8 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 	if err != nil {
 		return TranslationResult{}, fmt.Errorf("failed to resolve input path: %w", err)
 	}
-	absOut, err := filepath.Abs(cfg.OutputPath)
-	if err != nil {
-		return TranslationResult{}, fmt.Errorf("failed to resolve output path: %w", err)
-	}
-	if absIn == absOut {
-		return TranslationResult{}, fmt.Errorf("input and output files are the same (%s)", absIn)
-	}
-	if inInfo, err := os.Stat(absIn); err == nil {
-		if outInfo, err := os.Stat(absOut); err == nil {
-			if os.SameFile(inInfo, outInfo) {
-				return TranslationResult{}, fmt.Errorf("input and output files are the same (%s)", absIn)
-			}
-		} else if !os.IsNotExist(err) {
-			return TranslationResult{}, fmt.Errorf("failed to stat output path: %w", err)
-		}
-	} else if !os.IsNotExist(err) {
-		return TranslationResult{}, fmt.Errorf("failed to stat input path: %w", err)
-	}
-	if err := files.RejectSymlinkPath(cfg.OutputPath); err != nil {
-		return TranslationResult{}, err
-	}
-	if cfg.LogPath != "" {
-		if err := files.RejectSymlinkPath(cfg.LogPath); err != nil {
-			return TranslationResult{}, err
-		}
-	}
 	if cfg.GlossaryPath != "" {
 		if err := files.RejectSymlinkPath(cfg.GlossaryPath); err != nil {
-			return TranslationResult{}, err
-		}
-	}
-	if cfg.SaveGlossaryPath != "" {
-		if err := files.RejectSymlinkPath(cfg.SaveGlossaryPath); err != nil {
 			return TranslationResult{}, err
 		}
 	}
@@ -81,17 +50,6 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			return TranslationResult{}, err
 		}
 	}
-	if cfg.SaveResidueCandidatesPath != "" {
-		if err := files.RejectSymlinkPath(cfg.SaveResidueCandidatesPath); err != nil {
-			return TranslationResult{}, err
-		}
-	}
-	if cfg.ResidueReportPath != "" {
-		if err := files.RejectSymlinkPath(cfg.ResidueReportPath); err != nil {
-			return TranslationResult{}, err
-		}
-	}
-
 	srcLang, tgtLang, err := language.Pair(cfg.SourceLang, cfg.TargetLang)
 	if err != nil {
 		return TranslationResult{}, err
@@ -113,7 +71,14 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 		logger.Info("Overwriting output file", "path", cfg.OutputPath)
 	}
 
-	segments, err := loadPreprocessedSegments(cfg)
+	if err := files.CheckDestination(cfg.OutputPath); err != nil {
+		return TranslationResult{}, err
+	}
+	if err := residue.CheckOutputs(cfg.SaveResidueCandidatesPath, cfg.ResidueReportPath, cfg.Overwrite, cfg.AutoResidueReport); err != nil {
+		return TranslationResult{}, err
+	}
+
+	segments, inputHash, err := loadPreprocessedSegments(cfg)
 	if err != nil {
 		return TranslationResult{}, err
 	}
@@ -217,15 +182,26 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 		FailedChunks:   len(failed),
 		TotalChunks:    totalChunks,
 	}
-	logger.Info("Translation finished", "status", status)
+	logger.Debug("Translation requests finished", "failed_chunks", len(failed))
 	canceled := ctx.Err() != nil
 
 	effectiveOutputPath := cfg.OutputPath
+	var inputErr error
+	if status != TranslationStatusSuccess {
+		inputErr = checkInputSnapshot(absIn, inputHash)
+		if inputErr != nil {
+			// Keep the checkpoint for the original version, without replacing
+			// an existing output associated with the edited source.
+			shouldOverwrite = false
+		}
+	}
 	if status == TranslationStatusSuccess || status == TranslationStatusPartialSuccess {
 		if !(outputExists && shouldOverwrite) {
 			safePath, changed, err := files.SafePath(cfg.OutputPath)
 			if err != nil {
-				return result, fmt.Errorf("failed to resolve output path: %w", err)
+				result.Status = TranslationStatusFailure
+				result.OutputPath, err = preserveSubtitles(cfg.OutputPath, translated, fmt.Errorf("failed to resolve output path: %w", err))
+				return result, err
 			}
 			if changed {
 				logger.Warn("Output path adjusted to avoid overwrite", "original", cfg.OutputPath, "effective", safePath)
@@ -242,6 +218,8 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 				result.Usage = addUsage(result.Usage, final.cleanup.Usage)
 			}
 			if err != nil {
+				result.Status = TranslationStatusFailure
+				result.OutputPath, err = preserveSubtitles(effectiveOutputPath, translated, err)
 				return result, err
 			}
 		} else {
@@ -251,22 +229,33 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			}
 		}
 
+		if status == TranslationStatusSuccess {
+			if inputErr := checkInputSnapshot(absIn, inputHash); inputErr != nil {
+				result.Status = TranslationStatusFailure
+				result.OutputPath, err = preserveSubtitles(effectiveOutputPath, outSegments, inputErr)
+				return result, err
+			}
+		}
 		save := srt.SaveNew
 		if outputExists && shouldOverwrite {
 			save = srt.Save
 		}
 		if err := save(effectiveOutputPath, outSegments); err != nil {
-			return result, fmt.Errorf("failed to save output file: %w", err)
+			result.Status = TranslationStatusFailure
+			result.OutputPath, err = preserveSubtitles(effectiveOutputPath, outSegments, fmt.Errorf("failed to save output file %s: %w", effectiveOutputPath, err))
+			return result, err
 		}
 		result.OutputPath = effectiveOutputPath
 		logger.Info("Saved results", "path", effectiveOutputPath)
+		if err := saveCleanupFiles(cfg, srcLang, tgtLang, segments, outSegments, effectiveOutputPath, result.Cleanup, false); err != nil {
+			return result, err
+		}
+		logger.Info("Translation finished", "status", status)
 	}
 
 	if status == TranslationStatusPartialSuccess || status == TranslationStatusFailure {
-		inputHash, err := recovery.HashFileHex(absIn)
-		if err != nil {
-			return result, fmt.Errorf("failed to compute input hash for recovery log: %w", err)
-		}
+		// Both checksums must describe the bytes we translated, even if the
+		// original was edited while requests were in flight.
 		segmentsChecksum := srt.SegmentsChecksumHex(segments)
 		logPath := recovery.GenerateRecoveryPath(effectiveOutputPath)
 
@@ -381,6 +370,9 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 			}
 		}
 		result.RecoveryLogPath = logPath
+		if inputErr != nil {
+			return result, fmt.Errorf("%w (recovery log: %s)", inputErr, logPath)
+		}
 		if translationErr != nil {
 			return result, fmt.Errorf("fatal translation error: %w", translationErr)
 		}
@@ -391,14 +383,14 @@ func RunTranslation(ctx context.Context, cfg Config) (out TranslationResult, run
 }
 
 // Both callers validate and canonicalize the pair before overwrite checks.
-func loadPreprocessedSegments(cfg Config) ([]srt.Segment, error) {
+func loadPreprocessedSegments(cfg Config) ([]srt.Segment, string, error) {
 	// 2. Load and Preprocess
-	segments, err := srt.Load(cfg.InputPath)
+	segments, inputHash, err := srt.LoadSnapshot(cfg.InputPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load subtitle file: %w", err)
+		return nil, "", fmt.Errorf("failed to load subtitle file: %w", err)
 	}
 	if err := srt.Validate(segments); err != nil {
-		return nil, fmt.Errorf("invalid subtitle file: %w", err)
+		return nil, "", fmt.Errorf("invalid subtitle file: %w", err)
 	}
 	logger.Info("Loaded and validated subtitles", "count", len(segments), "path", cfg.InputPath)
 
@@ -415,7 +407,7 @@ func loadPreprocessedSegments(cfg Config) ([]srt.Segment, error) {
 		logger.Info("Preprocessing skipped")
 	}
 
-	return segments, nil
+	return segments, inputHash, nil
 }
 
 func timeoutLogValue(timeout time.Duration) string {
@@ -452,7 +444,7 @@ func writeIDMap(logPath string, mapping []srt.IDMap) error {
 		return err
 	}
 
-	if err := files.AtomicWrite(mapPath, data, 0600); err != nil {
+	if err := files.CreateNew(mapPath, data, 0600); err != nil {
 		return err
 	}
 
@@ -538,7 +530,7 @@ func finishTranslation(ctx context.Context, cfg Config, client residue.JSONCompl
 	}
 	if cfg.DetectResidue || cfg.RepairResidue {
 		var err error
-		final.segments, final.cleanup, err = runCleanup(ctx, cfg, client, src, tgt, source, translated, output, names, legacy)
+		final.segments, final.cleanup, err = runCleanup(ctx, cfg, client, src, tgt, source, translated, output, names)
 		if err != nil {
 			return final, err
 		}
@@ -550,11 +542,6 @@ func finishTranslation(ctx context.Context, cfg Config, client residue.JSONCompl
 		report := srt.ReviewTiming(final.segments, profile.CPL, profile.CPS, adjust)
 		final.timing = &report
 		logger.Debug("Checked final subtitle timing", "extended", report.Extended, "above_cps", report.TooFast, "invalid", report.Invalid, "conflicts", report.Conflicts)
-	}
-	if final.cleanup != nil && cfg.SaveResidueCandidatesPath != "" {
-		if err := saveFinalCandidates(cfg, src, tgt, source, final.segments, output, final.cleanup); err != nil {
-			return final, err
-		}
 	}
 	return final, nil
 }

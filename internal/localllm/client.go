@@ -263,7 +263,7 @@ func (c *Client) CompleteJSONWithOptions(ctx context.Context, systemPrompt, user
 		return nil, apperrors.Transient(fmt.Errorf("local LLM JSON request failed: %w", err))
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, apperrors.Validation(fmt.Errorf("local LLM JSON status=%s body=%s", resp.Status, string(respBody)))
+		return nil, apperrors.HTTP(resp.StatusCode, resp.Header, "", fmt.Errorf("local LLM JSON status=%s", resp.Status))
 	}
 
 	var completion chatCompletionResponse

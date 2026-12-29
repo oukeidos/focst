@@ -146,7 +146,7 @@ func firstNonempty(values ...string) string {
 }
 
 func resolveCloudKey(o *modeOptions) (string, map[string]string, error) {
-	path := firstNonempty(o.openRouterEnvFile, os.Getenv(openrouter.EnvOpenRouterEnvFile))
+	path := o.credentialFile()
 	if o.envOnly {
 		if o.openRouterAPIKey != "" || path != "" {
 			return "", nil, fmt.Errorf("--env-only cannot be combined with an explicit API key or env file (including OPENROUTER_ENV_FILE)")
@@ -419,4 +419,8 @@ func applyTranslationDefaults(cmd *cobra.Command, cfg *pipeline.Config) {
 	case metadata.DefaultOpenAITranslationModel, "gpt-6-luna":
 		cfg.ReasoningEffort = "high"
 	}
+}
+
+func (o modeOptions) credentialFile() string {
+	return firstNonempty(o.openRouterEnvFile, os.Getenv(openrouter.EnvOpenRouterEnvFile))
 }

@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-30
+
+- Prevented subtitles, logs, reports and other outputs from overwriting inputs or each other. The CLI now requires `--yes` to replace an existing residue report or candidate list.
+- Added checks for source file changes during translation and resume. Recovery logs now identify the exact input used for translation.
+- Preserved the original partial subtitles and recovery log when `--force-repair` fails or stops early. Successful chunks from an incomplete retry are saved in a separate session.
+- Added destination checks before translation. FoCST saves subtitles before cleanup reports and tries to save a `focst-recovered-*.srt` copy if export fails.
+- Fixed a bug that dropped long SRT lines and all following cues. Missing end times in SRT and WebVTT now produce an error with the line number.
+- Fixed EBU STL export by setting the frame rate to 25 fps. FoCST checks that the file preserves all subtitle text and suggests SRT if the text cannot be encoded or exceeds the 112-byte limit per cue.
+- Fixed a GUI issue that could send a local job to a different server after a preset changed. Resume now shows the server address and checks the preset again before starting.
+- The GUI now shows **Progress saved** only when the current job has saved a recovery log. Job details distinguish saved subtitles from progress available in an earlier log.
+- Updated `focst residue repair` to stop on authentication errors, report request failures with a nonzero exit code and keep accepted corrections. During translation, cleanup request failures produce warnings and the subtitles are still saved.
+
 ## [0.3.0] - 2026-12-27
 
 - Made OpenRouter the default in the GUI and CLI. Both now support direct OpenAI, Google Gemini and local llama.cpp translation.

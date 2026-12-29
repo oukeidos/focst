@@ -64,6 +64,15 @@ func (p OutputPlan) Save(segments []srt.Segment) error {
 	return srt.Save(p.Destination, segments)
 }
 
+// Separate keeps a failed full retry from replacing the original partial file.
+func (p OutputPlan) Separate() (OutputPlan, error) {
+	path, _, err := files.SafePath(p.Destination)
+	if err != nil {
+		return OutputPlan{}, err
+	}
+	return OutputPlan{Destination: path}, nil
+}
+
 // ArtifactName keeps recovery writes inside the session directory.
 func ArtifactName(logPath, path string) string {
 	if path == "" {

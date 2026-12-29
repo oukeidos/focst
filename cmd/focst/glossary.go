@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/oukeidos/focst/internal/cleanup"
-	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/openrouter"
@@ -103,10 +102,15 @@ func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions
 	if err := validateSubtitleExtension("input", args[0]); err != nil {
 		return err
 	}
-	if opts.logFilePath != "" {
-		if err := files.RejectSymlinkPath(opts.logFilePath); err != nil {
-			return err
-		}
+	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+	if err != nil {
+		return err
+	}
+	cfg.InputPath, cfg.OutputPath = args[0], args[1]
+	paths := cfg
+	paths.LogPath = opts.logFilePath
+	if err := paths.CheckPaths(opts.credentialFile()); err != nil {
+		return err
 	}
 	logLevel := logger.LevelInfo
 	if opts.debug {
@@ -123,15 +127,9 @@ func runGlossaryExtract(cmd *cobra.Command, args []string, opts *glossaryOptions
 	}
 	logger.Init(logLevel, logFileW)
 
-	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
-	if err == nil {
-		err = authorize(&cfg, &opts.modeOptions)
-	}
-	if err != nil {
+	if err := authorize(&cfg, &opts.modeOptions); err != nil {
 		return err
 	}
-	cfg.InputPath = args[0]
-	cfg.OutputPath = args[1]
 	if flagChanged(cmd, "max-tokens") || cfg.MaxTokens == 0 {
 		cfg.MaxTokens = opts.maxTokens
 	}

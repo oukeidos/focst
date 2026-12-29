@@ -113,7 +113,7 @@ func TestResumeAfterFailureAndSecondInterruption(t *testing.T) {
 		}
 		partial, repairErr := RunRepair(ctx, cfg)
 		err = repairErr
-		if partial.Status != TranslationStatusPartialSuccess || partial.FailedChunks != 2-i || partial.OutputPath == originalPath {
+		if partial.Status != TranslationStatusPartialSuccess || partial.FailedChunks != 2-i || partial.OutputPath == originalPath || partial.RecoveryLogPath != cfg.LogPath {
 			t.Fatal(partial, err)
 		}
 		cfg.OutputPath = partial.OutputPath

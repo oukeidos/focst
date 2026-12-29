@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/oukeidos/focst/internal/language"
+	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translation"
 	"github.com/oukeidos/focst/internal/translator"
 )
@@ -44,6 +45,23 @@ func TestRepairToggles(t *testing.T) {
 	tmpSRT.WriteString(srtContent)
 	tmpSRT.Close()
 
+	load := func(t *testing.T, log *SessionLog) []srt.Segment {
+		t.Helper()
+		raw, hash, err := srt.LoadSnapshot(log.InputPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !log.NoPreprocess {
+			raw = srt.Preprocess(raw, log.SourceLang)
+		}
+		log.InputHash, log.SegmentsChecksum = hash, srt.SegmentsChecksumHex(raw)
+		segments, err := log.LoadInput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return segments
+	}
+
 	tmpOut, err := os.CreateTemp("", "test_out_*.srt")
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +90,7 @@ func TestRepairToggles(t *testing.T) {
 			ChunkSize:    10,
 		}
 
-		results, _, err := Repair(ctx, tr, log, tmpOut.Name(), true, nil)
+		results, _, err := Repair(ctx, tr, log, load(t, log), tmpOut.Name(), true, nil)
 		if err != nil {
 			t.Fatalf("Repair failed: %v", err)
 		}
@@ -80,9 +98,6 @@ func TestRepairToggles(t *testing.T) {
 		// Preprocessing should remove "(Note) [Action] "
 		if len(results) > 0 {
 			line := results[0].Lines[0]
-			// The Repair logic loads input, preprocesses it, and THEN translates.
-			// In our mock, it will translate the preprocessed text.
-			// srt.Preprocess removes brackets.
 			expected := "번역됨: Hello"
 			if line != expected {
 				t.Errorf("Expected '%s' (preprocessed), got '%s'", expected, line)
@@ -102,7 +117,7 @@ func TestRepairToggles(t *testing.T) {
 			ChunkSize:    10,
 		}
 
-		results, _, err := Repair(ctx, tr, log, tmpOut.Name(), true, nil)
+		results, _, err := Repair(ctx, tr, log, load(t, log), tmpOut.Name(), true, nil)
 		if err != nil {
 			t.Fatalf("Repair failed: %v", err)
 		}
@@ -129,7 +144,7 @@ func TestRepairToggles(t *testing.T) {
 			ChunkSize:    10,
 		}
 
-		_, _, err := Repair(ctx, tr, log, tmpOut.Name(), false, nil)
+		_, _, err := Repair(ctx, tr, log, load(t, log), tmpOut.Name(), false, nil)
 		if err == nil || !strings.Contains(err.Error(), "existing output could not be reused") {
 			t.Fatalf("expected output reuse error, got: %v", err)
 		}

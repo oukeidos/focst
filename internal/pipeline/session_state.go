@@ -11,6 +11,17 @@ import (
 	"github.com/oukeidos/focst/internal/translator"
 )
 
+func checkInputSnapshot(path, expected string) error {
+	current, err := recovery.HashFileHex(path)
+	if err != nil {
+		return fmt.Errorf("cannot verify the original input file: %w", err)
+	}
+	if current != expected {
+		return fmt.Errorf("input file changed during translation. Restore the original file before resuming")
+	}
+	return nil
+}
+
 // Track attempt starts separately from successes. In a canceled parallel job
 // some chunks will never have been submitted.
 type chunkTracker struct {

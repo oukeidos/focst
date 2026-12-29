@@ -2,92 +2,66 @@ package recovery
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 
 	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translator"
 )
 
-// Repair function resumes translation for failed chunks.
-// resolvedOutputPath should be the absolute path resolved from the log file location.
-func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, resolvedOutputPath string, forceRepair bool, onProgress func(translator.TranslationProgress)) ([]srt.Segment, []int, error) {
-	// 1. Load input SRT
-	segments, err := srt.Load(log.InputPath)
+// LoadInput verifies both the file and its preprocessed cues before a client
+// is started. The same snapshot is used for translation and final cleanup.
+func (log *SessionLog) LoadInput() ([]srt.Segment, error) {
+	segments, inputHash, err := srt.LoadSnapshot(log.InputPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load input subtitles: %w", err)
+		return nil, fmt.Errorf("failed to load subtitle file: %w", err)
 	}
-
-	// Preprocess to match the state during the first run
+	if inputHash != log.InputHash {
+		return nil, fmt.Errorf("input file content mismatch: expected %s, got %s", log.InputHash, inputHash)
+	}
+	if err := srt.Validate(segments); err != nil {
+		return nil, fmt.Errorf("invalid subtitle file: %w", err)
+	}
 	if !log.NoPreprocess {
 		segments = srt.PreprocessForPathWithOptions(segments, log.SourceLang, log.InputPath, !log.NoLangPreprocess)
 	}
+	if sum := srt.SegmentsChecksumHex(segments); sum != log.SegmentsChecksum {
+		return nil, fmt.Errorf("segment checksum mismatch: expected %s, got %s", log.SegmentsChecksum, sum)
+	}
+	return segments, nil
+}
 
-	// 2. Load current output SRT (partial success) to preserve previous translations.
-	results := make([]srt.Segment, len(segments))
-	copy(results, segments)
-
-	currentOutput, parseErr := srt.Load(resolvedOutputPath)
-	outputReason := ""
-	if errors.Is(parseErr, os.ErrNotExist) && log.TotalChunks > 0 && len(log.FailedChunks) == log.TotalChunks {
-		// Cancellation before the first success leaves no partial output to reuse.
-	} else if parseErr != nil {
-		outputReason = fmt.Sprintf("output parse failed: %v", parseErr)
-	} else if len(currentOutput) != len(segments) {
-		outputReason = fmt.Sprintf("segment count mismatch: expected %d, got %d", len(segments), len(currentOutput))
-	} else {
-		copy(results, currentOutput)
+// Repair resumes from the verified snapshot. Never reopen the input after
+// model startup, which may take long enough for an editor to replace it.
+func Repair(ctx context.Context, tr *translator.Translator, log *SessionLog, segments []srt.Segment, resolvedOutputPath string, forceRepair bool, onProgress func(translator.TranslationProgress)) ([]srt.Segment, []int, error) {
+	if forceRepair || len(log.FailedChunks) == log.TotalChunks {
+		return tr.TranslateSRT(ctx, segments, onProgress)
 	}
 
-	if !forceRepair && len(log.FailedChunks) < log.TotalChunks && log.OutputHash != "" {
-		if sum, err := HashFileHex(resolvedOutputPath); err != nil || sum != log.OutputHash {
-			return nil, nil, fmt.Errorf("partial output changed while loading")
-		}
+	results, sum, err := srt.LoadSnapshot(resolvedOutputPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("existing output could not be reused (%w). Use --force-repair to ignore existing output and re-translate", err)
 	}
-	// 3. Translate only failed chunks
+	if len(results) != len(segments) {
+		return nil, nil, fmt.Errorf("existing output could not be reused (segment count mismatch: expected %d, got %d). Use --force-repair to ignore existing output and re-translate", len(segments), len(results))
+	}
+	if log.OutputHash != "" && sum != log.OutputHash {
+		return nil, nil, fmt.Errorf("partial output changed while loading")
+	}
 	targetChunks := log.FailedChunks
-	if forceRepair || outputReason != "" {
-		if !forceRepair {
-			return nil, nil, fmt.Errorf("existing output could not be reused (%s). Use --force-repair to ignore existing output and re-translate", outputReason)
-		}
-		copy(results, segments)
-		totalChunks := log.TotalChunks
-		if log.ChunkPlan != nil {
-			totalChunks = len(log.ChunkPlan.Chunks)
-		}
-		if totalChunks <= 0 {
-			totalChunks = (len(segments) + log.ChunkSize - 1) / log.ChunkSize
-		}
-		targetChunks = make([]int, totalChunks)
-		for i := 0; i < totalChunks; i++ {
-			targetChunks[i] = i
-		}
-	}
-
 	translated, newFailedChunks, err := tr.TranslateChunks(ctx, segments, targetChunks, onProgress)
 	if err != nil && len(translated) == 0 {
 		return nil, nil, err
 	}
 
-	// 4. Merge results: for each segment, if it was successfully translated in this run, use it.
-	// Actually TranslateChunks already returns a full slice where successful chunks are updated.
-	// But we want to preserve previous successes from 'results'.
-
-	// Create a map of chunks that were NOT failed in this run but WERE in the log
-	newlySucceeded := make(map[int]bool)
+	// Keep earlier successes and merge only newly completed chunks.
 	failedMap := make(map[int]bool)
 	for _, idx := range newFailedChunks {
 		failedMap[idx] = true
 	}
-	for _, idx := range targetChunks {
-		if !failedMap[idx] {
-			newlySucceeded[idx] = true
+	for _, chunkIdx := range targetChunks {
+		if failedMap[chunkIdx] {
+			continue
 		}
-	}
-
-	// Merge newly succeeded segments into our 'results'
-	for chunkIdx := range newlySucceeded {
 		startIdx, endIdx, err := chunkBounds(log, chunkIdx, len(segments))
 		if err != nil {
 			return nil, nil, err

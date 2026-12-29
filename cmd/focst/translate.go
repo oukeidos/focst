@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/oukeidos/focst/internal/cleanup"
-	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/logger"
 	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/pipeline"
@@ -205,24 +204,6 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 		return err
 	}
 	applyTranslationLimits(cmd, opts, &cfg)
-	logLevel := logger.LevelInfo
-	if opts.debug {
-		logLevel = logger.LevelDebug
-	}
-	var logFileW io.Writer
-	if opts.logFilePath != "" {
-		if err := files.RejectSymlinkPath(opts.logFilePath); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(opts.logFilePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-		if err != nil {
-			return fmt.Errorf("failed to open log file: %w", err)
-		}
-		cleanup.Register(f.Close)
-		logFileW = f
-	}
-	logger.Init(logLevel, logFileW)
-
 	var nameMapping map[string]string
 	if opts.namesPath != "" {
 		nameMapping, err = loadNamesMapping(opts.namesPath, opts.sourceLangCode, opts.targetLangCode)
@@ -291,6 +272,24 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	if err := check.Validate(); err != nil {
 		return err
 	}
+	if err := cfg.CheckPaths(opts.instructionsFile, opts.credentialFile()); err != nil {
+		return err
+	}
+	logLevel := logger.LevelInfo
+	if opts.debug {
+		logLevel = logger.LevelDebug
+	}
+	var logFileW io.Writer
+	if opts.logFilePath != "" {
+		f, err := os.OpenFile(opts.logFilePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			return fmt.Errorf("failed to open log file: %w", err)
+		}
+		cleanup.Register(f.Close)
+		logFileW = f
+	}
+	logger.Init(logLevel, logFileW)
+
 	if err := authorize(&cfg, &opts.modeOptions); err != nil {
 		return err
 	}

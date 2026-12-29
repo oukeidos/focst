@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -127,6 +129,29 @@ func stateForTranslationResult(result pipeline.TranslationResult) AppState {
 	}
 }
 
+// A stop request can race with a failed write. A prior log permits a retry
+// but says nothing about whether the latest work reached disk.
+func (j *jobView) finish(result pipeline.TranslationResult, err error, canceled bool) AppState {
+	j.output, j.log = result.OutputPath, result.RecoveryLogPath
+	j.progressSaved = result.RecoveryLogPath != ""
+	state := stateForTranslationResult(result)
+	if err != nil && (!errors.Is(err, context.Canceled) || j.output != "" && !j.progressSaved) {
+		j.problem = err.Error()
+		if state == StatePartialSuccess && j.progressSaved {
+			logger.Warn("Partial translation", "remaining", result.FailedChunks, "error", err)
+			return state
+		}
+		logger.Error("Job failed", "error", err)
+		return StateFailure
+	}
+	if state == StateSuccess {
+		j.problem = ""
+	} else if canceled || err != nil {
+		return StateCanceled
+	}
+	return state
+}
+
 func (a *focstApp) startTranslation(input string) {
 	if a.busy() {
 		return
@@ -181,6 +206,31 @@ func (a *focstApp) startTranslation(input string) {
 	})
 }
 
+// Resume uses the saved translation settings, but the local server must
+// come from the user's current, valid selection.
+func (a *focstApp) localResumeConfig() (pipeline.Config, bool) {
+	if p := a.panel; p != nil {
+		for _, g := range p.groups {
+			if g.scope == "local" && !g.flush() {
+				p.window.RequestFocus()
+				p.selectPage("Translation")
+				dialog.ShowInformation("Local preset not saved", "Check the local settings before resuming.", p.window)
+				return pipeline.Config{}, false
+			}
+		}
+	}
+	s := a.config.Selection
+	s.Local = true
+	cfg, err := s.config()
+	if err != nil {
+		a.showSettingsWindow()
+		a.panel.selectPage("Translation")
+		dialog.ShowError(err, a.currentSettingsWin)
+		return pipeline.Config{}, false
+	}
+	return cfg, true
+}
+
 func (a *focstApp) startRepair(path string) {
 	if a.busy() {
 		return
@@ -200,20 +250,17 @@ func (a *focstApp) startRepair(path string) {
 	cfg := pipeline.Config{Provider: log.Provider}
 	extra := ""
 	if log.Provider == pipeline.ProviderLocal {
-		s := a.config.Selection
-		s.Local = true
-		cfg, err = s.config()
-		if err != nil {
-			a.showSettingsWindow()
-			dialog.ShowError(err, a.currentSettingsWin)
+		var ok bool
+		cfg, ok = a.localResumeConfig()
+		if !ok {
 			return
 		}
 		if cfg.Model != log.Model {
 			dialog.ShowError(fmt.Errorf("select a trusted local preset for %s before resuming", log.Model), a.window)
 			return
 		}
-		extra = "\nPreset    " + s.Profile
-		if log.RequestSettings.LocalProfile != "" && s.Profile != log.RequestSettings.LocalProfile {
+		extra = "\nPreset    " + cfg.LlamaServer.Profile + "\nServer    " + cfg.BaseURL
+		if log.RequestSettings.LocalProfile != "" && cfg.LlamaServer.Profile != log.RequestSettings.LocalProfile {
 			extra += "\nPrevious   " + log.RequestSettings.LocalProfile
 		}
 	}
@@ -259,6 +306,16 @@ func (a *focstApp) startRepair(path string) {
 		if !ok || a.busy() {
 			return
 		}
+		if cfg.Provider == pipeline.ProviderLocal {
+			current, valid := a.localResumeConfig()
+			if !valid {
+				return
+			}
+			if !reflect.DeepEqual(current.LlamaServer, cfg.LlamaServer) {
+				dialog.ShowInformation("Local preset changed", "Check the server and resume again.", a.window)
+				return
+			}
+		}
 		a.withKey(cfg.Provider, filepath.Base(log.InputPath), func(key string) { cfg.APIKey = key; a.run(cfg, log) })
 	}, a.window)
 }
@@ -270,10 +327,9 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 		return
 	}
 	j := &jobView{instructions: cfg.Instructions != "", model: cfg.Model, provider: cfg.Provider, started: time.Now(), input: cfg.InputPath, done: map[int]bool{}}
+	var previous map[int]bool
 	if log != nil {
 		j.input = recovery.ResolveInputPath(cfg.LogPath, log.InputPath)
-		j.output = recovery.ResolveOutputPath(cfg.LogPath, log.OutputPath)
-		j.log = cfg.LogPath
 		failed := make(map[int]bool, len(log.FailedChunks))
 		for _, i := range log.FailedChunks {
 			failed[i] = true
@@ -283,6 +339,7 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 				j.done[i] = true
 			}
 		}
+		previous = maps.Clone(j.done)
 	}
 	a.job = j
 	a.display(StateProcessing)
@@ -326,12 +383,14 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 		defer a.clearActiveCancel(id)
 		var result pipeline.TranslationResult
 		var err error
+		retryPrevious := false
 		if log != nil {
 			r, e := pipeline.RunRepair(ctx, cfg)
 			err = e
-			result = pipeline.TranslationResult{SubtitleTiming: r.SubtitleTiming, Cleanup: r.Cleanup, Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
-			if err != nil {
-				result.RecoveryLogPath = cfg.LogPath
+			result = pipeline.TranslationResult{SubtitleTiming: r.SubtitleTiming, Cleanup: r.Cleanup, Timing: r.Timing, Usage: r.Usage, Status: r.Status, OutputPath: r.OutputPath, RecoveryLogPath: r.RecoveryLogPath, TotalChunks: r.TotalChunks, FailedChunks: r.FailedChunks}
+			if err != nil && r.RecoveryLogPath == "" && r.Status != pipeline.TranslationStatusSuccess {
+				hash, hashErr := recovery.HashFile(cfg.LogPath)
+				retryPrevious = hashErr == nil && hash == cfg.RecoveryHash
 			}
 		} else {
 			result, err = pipeline.RunTranslation(ctx, cfg)
@@ -352,25 +411,12 @@ func (a *focstApp) run(cfg pipeline.Config, log *recovery.SessionLog) {
 			if result.TotalChunks > 0 {
 				j.total = result.TotalChunks
 			}
-			j.log = result.RecoveryLogPath
-			if result.OutputPath != "" {
-				j.output = result.OutputPath
-			}
-			state := stateForTranslationResult(result)
-			if err != nil && err != context.Canceled {
-				j.problem = err.Error()
-				if state != StatePartialSuccess {
-					logger.Error("Job failed", "error", err)
-					state = StateFailure
-				} else {
-					logger.Warn("Partial translation", "remaining", result.FailedChunks, "error", err)
+			state := j.finish(result, err, canceled)
+			if retryPrevious {
+				if j.output != "" {
+					j.problem += fmt.Sprintf("\n\nSaved subtitle · %d of %d chunks translated.\nResume uses the previous log · %d of %d chunks complete.", len(j.done), log.TotalChunks, len(previous), log.TotalChunks)
 				}
-			}
-			if (canceled || err == context.Canceled) && state != StateSuccess {
-				state = StateCanceled
-			}
-			if state == StateSuccess {
-				j.problem = ""
+				j.log, j.total, j.done = cfg.LogPath, log.TotalChunks, previous
 			}
 			a.display(state)
 			if state == StateFailure && j.problem != "" {

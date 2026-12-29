@@ -23,6 +23,7 @@ type RepairResult struct {
 	Cleanup                   *CleanupResult
 	Timing                    translation.Timing
 	OutputPath                string
+	RecoveryLogPath           string // Set only when this attempt persisted a recovery session.
 	Status                    TranslationStatus
 	FailedChunks, TotalChunks int
 	Model                     string
@@ -77,26 +78,9 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 		return RepairResult{}, err
 	}
 
-	segments, err := srt.Load(runtimeLog.InputPath)
+	segments, err := runtimeLog.LoadInput()
 	if err != nil {
-		return RepairResult{}, fmt.Errorf("failed to load subtitle file: %w", err)
-	}
-	if err := srt.Validate(segments); err != nil {
-		return RepairResult{}, fmt.Errorf("invalid subtitle file: %w", err)
-	}
-	inputHash, err := recovery.HashFileHex(runtimeLog.InputPath)
-	if err != nil {
-		return RepairResult{}, fmt.Errorf("failed to compute input hash: %w", err)
-	}
-	if inputHash != logFile.InputHash {
-		return RepairResult{}, fmt.Errorf("input file content mismatch: expected %s, got %s", logFile.InputHash, inputHash)
-	}
-	if !logFile.NoPreprocess {
-		segments = srt.PreprocessForPathWithOptions(segments, runtimeLog.SourceLang, runtimeLog.InputPath, !logFile.NoLangPreprocess)
-	}
-	segmentsChecksum := srt.SegmentsChecksumHex(segments)
-	if segmentsChecksum != logFile.SegmentsChecksum {
-		return RepairResult{}, fmt.Errorf("segment checksum mismatch: expected %s, got %s", logFile.SegmentsChecksum, segmentsChecksum)
+		return RepairResult{}, err
 	}
 
 	if runtimeLog.ChunkPlan != nil && runtimeLog.ChunkPlan.Chunks[runtimeLog.TotalChunks-1].EndIndex != len(segments) {
@@ -193,9 +177,20 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 			return RepairResult{}, err
 		}
 		logger.Info("Resuming residue checks after translation", "scripts", cfg.ResidueScripts, "candidates", cfg.SaveResidueCandidatesPath, "report", cfg.ResidueReportPath)
-		if cfg.SaveResidueCandidatesPath == resolvedOutputPath || cfg.ResidueReportPath == resolvedOutputPath || (cfg.SaveResidueCandidatesPath != "" && cfg.SaveResidueCandidatesPath == cfg.ResidueReportPath) {
-			return RepairResult{}, fmt.Errorf("residue and subtitle outputs must be distinct")
-		}
+	}
+	// A resumed session must not inherit permission to overwrite optional files.
+	cfg.Overwrite = false
+	cfg.InputPath, cfg.OutputPath = runtimeLog.InputPath, resolvedOutputPath
+	cfg.GlossaryPath = runtimeLog.GlossaryPath
+	var previousOutput string
+	if output.Source != output.Destination {
+		previousOutput = output.Source
+	}
+	if err := cfg.CheckPaths(runtimeLog.NamesPath, previousOutput); err != nil {
+		return RepairResult{}, err
+	}
+	if err := files.CheckDestination(resolvedOutputPath); err != nil {
+		return RepairResult{}, err
 	}
 	if output.ReuseHash != "" {
 		runtimeLog.OutputHash = output.ReuseHash
@@ -214,41 +209,61 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	}
 
 	// 3. Repair
+	if err := checkInputSnapshot(runtimeLog.InputPath, logFile.InputHash); err != nil {
+		return RepairResult{}, err
+	}
 	logger.Info("Starting repair", "model", runtimeLog.Model, "failed_chunks", len(runtimeLog.FailedChunks))
 	tracker := trackChunks(cfg.OnProgress)
-	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, output.Source, cfg.ForceRepair, tracker.observe)
+	translated, newFailed, err := recovery.Repair(ctx, tr, &runtimeLog, segments, output.Source, cfg.ForceRepair, tracker.observe)
 	if err != nil && len(translated) == 0 {
 		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("repair failed: %w", err)
 	}
 
 	// Check the original log before replacing output or updating session state.
 	currentHash, hashErr := recovery.HashFile(cfg.LogPath)
+	var conflict error
 	if hashErr != nil || currentHash != origHash {
-		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("recovery log changed during repair; output not replaced")
+		conflict = fmt.Errorf("recovery log changed during repair; output not replaced")
+	} else {
+		conflict = checkInputSnapshot(runtimeLog.InputPath, logFile.InputHash)
+	}
+	if conflict != nil {
+		result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), FailedChunks: len(newFailed), TotalChunks: logFile.TotalChunks}
+		requested := len(logFile.FailedChunks)
+		if cfg.ForceRepair {
+			requested = logFile.TotalChunks
+		}
+		if len(newFailed) < requested {
+			result.OutputPath, conflict = preserveSubtitles(resolvedOutputPath, translated, conflict)
+		}
+		return result, conflict
 	}
 
 	// 4. Handle Results
 	if len(newFailed) == 0 {
-		status := "Success"
-		logger.Info("Repair finished", "status", status)
-
 		cfg.NoPostprocess, cfg.NoLangPostprocess = logFile.NoPostprocess, logFile.NoLangPostprocess
-		cfg.InputPath = runtimeLog.InputPath
 		final, finishErr := finishTranslation(ctx, cfg, client, srcLang, tgtLang, segments, translated, resolvedOutputPath, finalMapping, runtimeLog.SubtitleProfile)
 		result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), TotalChunks: logFile.TotalChunks, Cleanup: final.cleanup, SubtitleTiming: final.timing}
 		if final.cleanup != nil {
 			result.Usage = addUsage(result.Usage, final.cleanup.Usage)
 		}
 		if finishErr != nil {
+			result.OutputPath, finishErr = preserveSubtitles(resolvedOutputPath, translated, finishErr)
 			return result, finishErr
 		}
 		if h, e := recovery.HashFile(cfg.LogPath); e != nil || h != origHash {
-			return result, fmt.Errorf("recovery log changed during final processing")
+			result.OutputPath, err = preserveSubtitles(resolvedOutputPath, final.segments, fmt.Errorf("recovery log changed during final processing"))
+			return result, err
+		}
+		if inputErr := checkInputSnapshot(runtimeLog.InputPath, logFile.InputHash); inputErr != nil {
+			result.OutputPath, inputErr = preserveSubtitles(resolvedOutputPath, final.segments, inputErr)
+			return result, inputErr
 		}
 		// Use resolved output path
 		logger.Info("Saving results to output file", "path", resolvedOutputPath)
 		if err := output.Save(final.segments); err != nil {
-			return result, fmt.Errorf("failed to save output file: %w", err)
+			result.OutputPath, err = preserveSubtitles(resolvedOutputPath, final.segments, fmt.Errorf("failed to save output file %s: %w", resolvedOutputPath, err))
+			return result, err
 		}
 		logger.Info("Saved results", "path", resolvedOutputPath)
 
@@ -267,22 +282,51 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 			}
 		}
 		result.Status, result.OutputPath = TranslationStatusSuccess, resolvedOutputPath
+		if err := saveCleanupFiles(cfg, srcLang, tgtLang, segments, final.segments, resolvedOutputPath, result.Cleanup, runtimeLog.SubtitleProfile == nil); err != nil {
+			return result, err
+		}
+		logger.Info("Repair finished", "status", result.Status)
 		return result, nil
 	}
 	status := recovery.CalculateStatus(len(newFailed), logFile.TotalChunks)
 	logger.Info("Repair finished", "status", status)
 
+	result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), FailedChunks: len(newFailed), TotalChunks: logFile.TotalChunks}
+	if cfg.ForceRepair {
+		// A full retry starts from the source. Its failures may include cues
+		// that were already translated in the original session.
+		if len(newFailed) == logFile.TotalChunks {
+			result.Status = TranslationStatusFailure
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			if err != nil {
+				return result, fmt.Errorf("repair failed, original session preserved: %w", err)
+			}
+			return result, fmt.Errorf("no chunks were translated, original session preserved")
+		}
+		output, hashErr = output.Separate()
+		if hashErr != nil {
+			result.OutputPath, hashErr = preserveSubtitles(resolvedOutputPath, translated, hashErr)
+			return result, hashErr
+		}
+		resolvedOutputPath = output.Destination
+		logFile.ChunkStates = nil
+	}
+
 	// Preserve new successes in partial output before advancing the log.
 	if err := output.Save(translated); err != nil {
-		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, err
+		result.OutputPath, err = preserveSubtitles(resolvedOutputPath, translated, err)
+		return result, err
 	}
+	result.OutputPath = resolvedOutputPath
 	logFile.OutputPath, hashErr = recovery.ToRelativeOutputPath(cfg.LogPath, resolvedOutputPath)
 	if hashErr != nil {
-		return RepairResult{}, hashErr
+		return result, hashErr
 	}
 	logFile.OutputHash, hashErr = recovery.HashFileHex(resolvedOutputPath)
 	if hashErr != nil {
-		return RepairResult{}, hashErr
+		return result, hashErr
 	}
 	logFile.LogVersion = recovery.CurrentLogVersion
 	if plan := tr.ChunkPlan(); len(plan.Chunks) > 0 {
@@ -299,12 +343,20 @@ func RunRepair(ctx context.Context, cfg Config) (out RepairResult, runErr error)
 	logFile.FailedChunks = newFailed
 	tracker.record(logFile, ctx.Err() != nil)
 	logFile.Status = status
-	if err := recovery.UpdateSessionLog(cfg.LogPath, logFile, origHash); err != nil {
-		return RepairResult{Model: cfg.Model, Usage: tr.GetUsage()}, fmt.Errorf("failed to update recovery log: %w", err)
+	if cfg.ForceRepair {
+		path, saveErr := recovery.SaveSeparateSession(cfg.LogPath, *logFile)
+		if saveErr != nil {
+			return result, fmt.Errorf("failed to save separate recovery log: %w", saveErr)
+		}
+		result.RecoveryLogPath = path
 	} else {
-		logger.Warn("Partial repair - session log updated", "path", cfg.LogPath)
+		if saveErr := recovery.UpdateSessionLog(cfg.LogPath, logFile, origHash); saveErr != nil {
+			return result, fmt.Errorf("failed to update recovery log: %w", saveErr)
+		}
+		result.RecoveryLogPath = cfg.LogPath
 	}
-	result := RepairResult{Model: cfg.Model, Usage: tr.GetUsage(), OutputPath: resolvedOutputPath, Status: translationStatusFromRecovery(status), FailedChunks: len(newFailed), TotalChunks: logFile.TotalChunks}
+	logger.Warn("Partial repair - session log saved", "path", result.RecoveryLogPath)
+	result.Status = translationStatusFromRecovery(status)
 	if ctx.Err() != nil {
 		return result, ctx.Err()
 	}

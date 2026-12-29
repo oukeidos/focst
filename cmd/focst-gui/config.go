@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -137,6 +138,17 @@ type selection struct {
 	Profile   string
 	CloudName string
 	Cloud     cloudChoice
+	// Only the name goes into preferences. Pin the profile reviewed in this
+	// instance so another instance cannot silently redirect a pending job.
+	localProfile *llamaserver.Profile
+}
+
+func (s *selection) selectProfile(name string, profile llamaserver.Profile) {
+	s.Profile = name
+	s.localProfile = nil
+	if name != "" {
+		s.localProfile = &profile
+	}
 }
 
 func (s selection) save(p fyne.Preferences) {
@@ -151,6 +163,13 @@ func loadSelection(p fyne.Preferences) selection {
 	}
 	if raw := p.String("TranslationSelection"); raw != "" && json.Unmarshal([]byte(raw), &stored) == nil && stored.Cloud.Model != "" {
 		s := stored.selection
+		if s.Profile != "" {
+			if profiles, err := llamaserver.LoadProfiles(); err == nil {
+				if profile, ok := profiles[s.Profile]; ok {
+					s.selectProfile(s.Profile, profile)
+				}
+			}
+		}
 		// Retire the old Google selection copied into both fields by migration.
 		// Keep explicitly edited settings and named presets, even for the same model.
 		if stored.Custom != nil && s.CloudName == "" && s.Cloud == *stored.Custom && s.Cloud == legacyGoogleChoice(p) {
@@ -211,6 +230,9 @@ func (s selection) config() (pipeline.Config, error) {
 	p, ok := profiles[s.Profile]
 	if !ok {
 		return pipeline.Config{}, fmt.Errorf("select or create a local preset in Settings")
+	}
+	if s.localProfile != nil && !reflect.DeepEqual(*s.localProfile, p) {
+		return pipeline.Config{}, fmt.Errorf("the local preset changed on disk. Reopen Settings and check the server before starting")
 	}
 	return localConfig(s.Profile, p)
 }

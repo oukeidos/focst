@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/oukeidos/focst/internal/files"
@@ -109,7 +108,7 @@ func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
 			pathChanged = true
 		}
 	}
-	if err := files.RejectSymlinkPath(outputPath); err != nil {
+	if err := files.CheckPaths([]string{opts.credentialFile()}, outputPath, opts.searchEvidencePath); err != nil {
 		return err
 	}
 
@@ -140,14 +139,6 @@ func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
 			return err
 		}
 		if opts.searchEvidencePath != "" {
-			evidencePath, _ := filepath.Abs(opts.searchEvidencePath)
-			mappingPath, _ := filepath.Abs(outputPath)
-			if evidencePath == mappingPath {
-				return fmt.Errorf("search evidence and mapping output must use different paths")
-			}
-			if err := files.RejectSymlinkPath(opts.searchEvidencePath); err != nil {
-				return err
-			}
 			if _, err := os.Stat(opts.searchEvidencePath); err == nil && !opts.yes {
 				return fmt.Errorf("search evidence file already exists; choose another path or use --yes")
 			}
@@ -179,7 +170,7 @@ func runNames(cmd *cobra.Command, args []string, opts *namesOptions) error {
 			if opts.yes {
 				err = files.AtomicWrite(opts.searchEvidencePath, evidence, 0600)
 			} else {
-				err = files.AtomicWriteExclusive(opts.searchEvidencePath, evidence, 0600)
+				err = files.CreateNew(opts.searchEvidencePath, evidence, 0600)
 			}
 			if err != nil {
 				return fmt.Errorf("failed to save search evidence: %w", err)

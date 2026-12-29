@@ -23,16 +23,6 @@ type Segment struct {
 	VoiceName string `json:"-"` // WebVTT cue metadata for boundary selection only.
 }
 
-// Load reads subtitles from a file and returns them as a slice of Segment.
-// It automatically detects the format based on the file extension or content.
-func Load(path string) ([]Segment, error) {
-	subs, err := astisub.OpenFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return fromAstisub(subs), nil
-}
-
 // Validate checks if the segments are valid for translation.
 // It returns an error if there are no segments, no text, or invalid timestamps.
 func Validate(segments []Segment) error {
@@ -148,7 +138,7 @@ func save(path string, segments []Segment, write func(string, []byte, os.FileMod
 	case ".ttml":
 		writeErr = subs.WriteToTTML(&buf)
 	case ".stl":
-		writeErr = subs.WriteToSTL(&buf)
+		writeErr = writeSTL(&buf, subs, segments)
 	default:
 		writeErr = subs.WriteToSRT(&buf)
 	}
@@ -328,12 +318,11 @@ func parseInternalTime(s string) (time.Duration, error) {
 
 // Deprecated: use Load instead.
 func Parse(r io.Reader) ([]Segment, error) {
-	// Dummy implementation for compatibility if needed, but better to refactor callers
-	subs, err := astisub.ReadFromSRT(r)
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}
-	return fromAstisub(subs), nil
+	return decode(".srt", data)
 }
 
 // Deprecated: use Save instead.

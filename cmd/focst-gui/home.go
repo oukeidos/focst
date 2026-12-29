@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ type homeView struct {
 }
 
 type jobView struct {
+	progressSaved                                bool
 	instructions                                 bool
 	subtitleTiming                               string
 	glossary                                     string
@@ -192,7 +194,7 @@ func (a *focstApp) quickItems() ([]*fyne.MenuItem, error) {
 	var items []*fyne.MenuItem
 	choose := func(what string, s selection) {
 		item := fyne.NewMenuItem(what, func() { a.config.Selection = s; a.saveConfig() })
-		item.Checked = s == a.config.Selection
+		item.Checked = reflect.DeepEqual(s, a.config.Selection)
 		items = append(items, item)
 	}
 	current := a.config.Selection
@@ -221,7 +223,7 @@ func (a *focstApp) quickItems() ([]*fyne.MenuItem, error) {
 	for _, name := range profiles.Names() {
 		s := current
 		s.Local = true
-		s.Profile = name
+		s.selectProfile(name, profiles[name])
 		choose(shorten(name, 25)+" · Local", s)
 	}
 	return items, nil
@@ -324,11 +326,14 @@ func (a *focstApp) display(state AppState) {
 		h.info.SetText(clockLabel(j.elapsed) + "   ·   " + j.cost())
 	case StateCanceled:
 		h.name.SetText("Stopped")
-		if j.log != "" {
+		if j.progressSaved {
 			h.name.SetText("Progress saved")
 		}
 	case StateFailure:
 		h.name.SetText("Translation failed")
+		if j.output != "" {
+			h.name.SetText("File saved · Check details")
+		}
 	case StatePartialSuccess:
 		h.name.SetText("Partial translation")
 	}
@@ -434,7 +439,13 @@ func (a *focstApp) jobDetails() {
 	if j.cleanup != nil {
 		info += "\n\n" + j.cleanup.Details(j.provider, j.model)
 	}
-	for _, x := range []string{j.input, j.output, j.log, j.problem} {
+	if j.input != "" {
+		info += "\n\nInput\n" + j.input
+	}
+	if j.output != "" {
+		info += "\n\nSaved subtitle\n" + j.output
+	}
+	for _, x := range []string{j.log, j.problem} {
 		if x != "" {
 			info += "\n\n" + x
 		}

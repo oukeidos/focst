@@ -62,7 +62,7 @@ func RunGlossaryExtraction(ctx context.Context, cfg Config) (GlossaryExtractionR
 		return GlossaryExtractionResult{}, fmt.Errorf("failed to stat glossary output path: %w", err)
 	}
 
-	segments, err := loadPreprocessedSegments(cfg)
+	segments, _, err := loadPreprocessedSegments(cfg)
 	if err != nil {
 		return GlossaryExtractionResult{}, err
 	}

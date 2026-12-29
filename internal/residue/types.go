@@ -85,10 +85,12 @@ type Candidate struct {
 }
 
 type RepairResult struct {
-	Requests int
-	Segments []srt.Segment
-	Records  []RepairRecord
-	Usage    translation.UsageMetadata
+	RequestErrors int
+	RequestError  error // First request failure, with authentication failures taking priority.
+	Requests      int
+	Segments      []srt.Segment
+	Records       []RepairRecord
+	Usage         translation.UsageMetadata
 }
 
 type RepairRecord struct {

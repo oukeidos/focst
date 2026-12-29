@@ -60,7 +60,7 @@ func TestResidueLanguagesAndArtifactIntegrity(t *testing.T) {
 		if tc.source == "he" {
 			a.Input.TranslatedSegmentsChecksum = "wrong"
 		}
-		if err := residue.SaveArtifact(path, a); err != nil {
+		if err := residue.SaveArtifact(path, a, true); err != nil {
 			t.Fatal(err)
 		}
 		_, _, _, err := loadOrDetectResidue(src, dst, &opts)

@@ -80,7 +80,11 @@ A **cue** is one timed subtitle, which can contain several lines. FoCST rebuilds
 
 FoCST sends source line breaks to the model. It asks for one line for short cues and up to two lines with natural breaks or speaker changes. It keeps extra lines if the model returns them. For cloud models, **Translation → Characters per line** or `--prompt-cpl` adds the target language's line limit to the prompt. This option is off by default. FoCST never cuts text to fit the limit.
 
-The CLI prompts before overwriting an existing output. Use `--yes` only if you intend to replace it. The input and output must be different files.
+The CLI prompts before overwriting an existing subtitle. Use separate paths for all inputs, outputs, logs, reports and candidate files. To replace an existing residue report or candidate list, pass `--yes`. Even with `--yes`, FoCST rejects paths that would overwrite an input.
+
+EBU STL export uses 25 fps. Choose SRT for text the STL character set cannot represent or cues that exceed the 112-byte text field. FoCST checks the exported text before saving.
+
+If a translation cannot be saved, FoCST tries to preserve a `focst-recovered-*.srt` copy in the destination folder, then in the system temporary folder. Check the error message for the saved path and move temporary copies to a permanent location. A failed cleanup report does not remove a saved subtitle.
 
 </details>
 
@@ -217,6 +221,8 @@ FoCST checks returned IDs, source copies, protected names and line breaks before
 
 Click the cleanup counts on the completion screen to inspect changes. **Save cleanup report** writes a `.cleanup.md` file beside the subtitle. The CLI also supports `--residue-report check.md`, `--save-residue-candidates candidates.json` and `--detect-residue=false`. Reports can contain both source and translated text.
 
+`focst residue repair` stops on authentication errors and exits with an error if any request failed. Previously accepted corrections are saved. If no correction was accepted during a failed job, the command leaves the output untouched. During a regular translation, cleanup request failures appear as warnings and the translated subtitles are still saved.
+
 </details>
 
 <details>
@@ -271,7 +277,8 @@ focst repair episode_ko_recovery.json
 
 - Keep the original input, partial output, dictionary and any temporary `*.glossary.json` in their relative locations. Supply the same dictionary with `--names` if the original job used an in-memory mapping.
 - Resume restores the model, chunk plan, instructions, glossary, cleanup and request settings. Supply credentials and any custom local server settings again. Use `--translation-timeout` to override the saved timeout.
-- FoCST retries unfinished chunks and updates a verified partial output in place. If you edited the partial result or the log lacks a checksum, review it first. Confirm in the GUI or use `--reuse-output` to merge into a separate file. Use `--force-repair` to translate every chunk again.
+- FoCST retries unfinished chunks and updates a verified partial output in place. If you edited the partial result or the log lacks a checksum, review it first. Confirm in the GUI or use `--reuse-output` to merge into a separate file. Use `--force-repair` to translate every chunk again. If the full retry fails or stops early, FoCST keeps the original session. When any chunks succeeded, it saves that progress separately and prints the new recovery path.
+- If the input changes during translation, restore the original version before resuming. Check the saved subtitle and recovery paths in the CLI or **Job details**.
 - This branch reads version 8 recovery logs. Older v8 jobs retain their original timing behavior. For v4–v7 logs, use the version that created them or start a new translation.
 
 </details>

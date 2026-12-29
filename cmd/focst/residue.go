@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -89,6 +90,7 @@ func newResidueRepairCmd() *cobra.Command {
 }
 
 func addResidueDetectFlags(cmd *cobra.Command, opts *residueOptions) {
+	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite output file without asking")
 	cmd.Flags().StringVar(&opts.sourceLangCode, "source", "ja", "Source language code or English name (see focst list)")
 	cmd.Flags().StringVar(&opts.targetLangCode, "target", "ko", "Target language code or English name (see focst list)")
 	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "", "Unicode scripts to scan, comma-separated, or auto")
@@ -106,7 +108,6 @@ func addResidueRepairFlags(cmd *cobra.Command, opts *residueOptions) {
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Path to character name mapping JSON file to protect during repair")
 	cmd.Flags().StringVar(&opts.glossaryFilePath, "glossary-file", "", "Path to an existing glossary JSON file to protect during repair")
 	cmd.Flags().StringVar(&opts.logFilePath, "log-file", "", "Path to save machine-readable JSONL logs")
-	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Overwrite output file without asking")
 	cmd.Flags().BoolVar(&opts.debug, "debug", false, "Enable debug logging")
 	addModeFlags(cmd, &opts.modeOptions)
 }
@@ -124,7 +125,10 @@ func runResidueDetect(cmd *cobra.Command, args []string, opts *residueOptions) e
 	if opts.residueScripts == "" {
 		return fmt.Errorf("--residue-scripts is required")
 	}
-	if err := rejectResidueOutputSymlinks(opts.saveCandidatesPath, opts.residueReportPath); err != nil {
+	if err := files.CheckPaths(args[:2], opts.saveCandidatesPath, opts.residueReportPath); err != nil {
+		return err
+	}
+	if err := residue.CheckOutputs(opts.saveCandidatesPath, opts.residueReportPath, opts.yes, false); err != nil {
 		return err
 	}
 	artifact, _, _, err := detectResidueFiles(args[0], args[1], opts)
@@ -132,12 +136,12 @@ func runResidueDetect(cmd *cobra.Command, args []string, opts *residueOptions) e
 		return err
 	}
 	if opts.saveCandidatesPath != "" {
-		if err := residue.SaveArtifact(opts.saveCandidatesPath, artifact); err != nil {
+		if err := residue.SaveArtifact(opts.saveCandidatesPath, artifact, opts.yes); err != nil {
 			return err
 		}
 	}
 	if opts.residueReportPath != "" {
-		if err := residue.SaveMarkdownReport(opts.residueReportPath, artifact, nil); err != nil {
+		if err := residue.SaveMarkdownReport(opts.residueReportPath, artifact, nil, opts.yes); err != nil {
 			return err
 		}
 	}
@@ -166,13 +170,23 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 	if opts.residueScripts == "" && opts.residueCandidatesPath == "" {
 		return fmt.Errorf("one of --residue-scripts or --residue-candidates is required")
 	}
-	for _, path := range []string{args[2], opts.logFilePath, opts.saveCandidatesPath, opts.residueReportPath, opts.residueCandidatesPath, opts.glossaryFilePath} {
-		if path == "" {
-			continue
+	inputs := []string{args[0], args[1], opts.residueCandidatesPath, opts.glossaryFilePath, opts.namesPath, opts.credentialFile()}
+	outputs := []string{args[2], opts.logFilePath, opts.saveCandidatesPath, opts.residueReportPath}
+	if err := files.CheckPaths(append(inputs, opts.llama.modelPath, opts.llama.mtpPath, opts.llama.serverBin), append(outputs, opts.llama.logFile)...); err != nil {
+		return err
+	}
+	for _, path := range []string{opts.residueCandidatesPath, opts.glossaryFilePath} {
+		if path != "" {
+			if err := files.RejectSymlinkPath(path); err != nil {
+				return err
+			}
 		}
-		if err := files.RejectSymlinkPath(path); err != nil {
-			return err
-		}
+	}
+	if err := residue.CheckOutputs(opts.saveCandidatesPath, opts.residueReportPath, opts.yes, false); err != nil {
+		return err
+	}
+	if err := files.CheckDestination(args[2]); err != nil {
+		return err
 	}
 	logLevel := logger.LevelInfo
 	if opts.debug {
@@ -193,7 +207,7 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 		return err
 	}
 	if opts.saveCandidatesPath != "" {
-		if err := residue.SaveArtifact(opts.saveCandidatesPath, artifact); err != nil {
+		if err := residue.SaveArtifact(opts.saveCandidatesPath, artifact, opts.yes); err != nil {
 			return err
 		}
 	}
@@ -210,7 +224,7 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 			return fmt.Errorf("failed to save repaired output file: %w", err)
 		}
 		if opts.residueReportPath != "" {
-			if err := residue.SaveMarkdownReport(opts.residueReportPath, artifact, nil); err != nil {
+			if err := residue.SaveMarkdownReport(opts.residueReportPath, artifact, nil, opts.yes); err != nil {
 				return err
 			}
 		}
@@ -231,10 +245,13 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 		return fmt.Errorf("--translation-timeout must be non-negative")
 	}
 	cfg, err := modeSettings(cmd, &opts.modeOptions, "")
-	if err == nil {
-		err = authorize(&cfg, &opts.modeOptions)
-	}
 	if err != nil {
+		return err
+	}
+	if err := files.CheckPaths(append(inputs, cfg.LlamaServer.ModelPath, cfg.LlamaServer.MTPPath, cfg.LlamaServer.ServerBin), append(outputs, cfg.LlamaServer.LogFile)...); err != nil {
+		return err
+	}
+	if err := authorize(&cfg, &opts.modeOptions); err != nil {
 		return err
 	}
 	ctx, stop := signalContext()
@@ -275,16 +292,24 @@ func runResidueRepair(cmd *cobra.Command, args []string, opts *residueOptions) e
 		}
 	}
 	fmt.Printf("%d detected · %d fixed · %d left\n", len(artifact.Candidates), fixed, len(artifact.Candidates)-fixed)
-	if err := srt.Save(args[2], result.Segments); err != nil {
-		return fmt.Errorf("failed to save repaired output file: %w", err)
+	var requestErr error
+	if result.RequestError != nil {
+		requestErr = fmt.Errorf("residue repair: %d of %d requests failed (%d candidates not attempted): %w", result.RequestErrors, result.Requests, len(artifact.Candidates)-len(result.Records), result.RequestError)
+	}
+	// Never replace an existing subtitle with unchanged input on a failed job.
+	// Keep accepted repairs from earlier requests, even if credentials expired.
+	if requestErr == nil || fixed > 0 {
+		if err := srt.Save(args[2], result.Segments); err != nil {
+			return fmt.Errorf("failed to save repaired output file: %w", err)
+		}
+		logger.Info("Saved residue-repaired output", "path", args[2], "candidates", len(artifact.Candidates), "records", len(result.Records))
 	}
 	if opts.residueReportPath != "" {
-		if err := residue.SaveMarkdownReport(opts.residueReportPath, artifact, result.Records); err != nil {
-			return err
+		if err := residue.SaveMarkdownReport(opts.residueReportPath, artifact, result.Records, opts.yes); err != nil {
+			return errors.Join(requestErr, err)
 		}
 	}
-	logger.Info("Saved residue-repaired output", "path", args[2], "candidates", len(artifact.Candidates), "records", len(result.Records))
-	return nil
+	return requestErr
 }
 
 func detectResidueFiles(sourcePath, translatedPath string, opts *residueOptions) (residue.Artifact, []srt.Segment, []srt.Segment, error) {
@@ -334,18 +359,6 @@ func loadOrDetectResidue(sourcePath, translatedPath string, opts *residueOptions
 	}
 	artifact.SourceLanguage, artifact.TargetLanguage = fresh.SourceLanguage, fresh.TargetLanguage
 	return artifact, sourceSegments, translatedSegments, nil
-}
-
-func rejectResidueOutputSymlinks(paths ...string) error {
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		if err := files.RejectSymlinkPath(path); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func maybeConfirmOutput(path string, yes bool) (bool, error) {

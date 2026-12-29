@@ -381,7 +381,6 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	selected := selection.Profile
 	if _, ok := profiles[selected]; !ok {
 		selected = ""
-		selection.Profile = ""
 	}
 	alias, bin, gguf, mtpPath, endpoint := field(""), field(""), field(""), field(""), field("")
 	bin.SetPlaceHolder("llama-server on PATH")
@@ -418,6 +417,12 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	managed := stack(8, labeled("GGUF model", fileField(w, gguf)), columns(labeled("Context size · tokens", ctx), labeled("Parallel slots", slots)), container.NewBorder(nil, nil, mtp, nil, mtpFile), advanced)
 	external := labeled("Server URL", endpoint)
 	status := widget.NewLabel("")
+	clearConnection := func(string) {
+		if status.Text == "Connected" {
+			status.SetText("")
+		}
+	}
+	alias.OnChanged, endpoint.OnChanged = clearConnection, clearConnection
 	start := widget.NewButtonWithIcon("Start server", theme.MediaPlayIcon(), nil)
 	stop := widget.NewButtonWithIcon("Stop", theme.MediaStopIcon(), nil)
 	footer.Add(start)
@@ -568,6 +573,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		if err := profiles.Change(selected, selected, value); err != nil {
 			return err
 		}
+		selection.selectProfile(selected, value)
 		update()
 		return nil
 	}, alias, bin, gguf, mtpPath, endpoint, ctx, slots, tokens, concurrency, port, timeout, layers, extra)
@@ -599,13 +605,14 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 				return
 			}
 			var err error
-			cfg, err = localConfig(selected, profiles[selected])
+			cfg, err = selection.config()
 			if err != nil {
 				dialog.ShowError(err, w)
 				return
 			}
 		}
 		a.serverBusy = true
+		tested := selection.localProfile
 		op, cancel := context.WithCancel(context.Background())
 		token := a.setActiveCancel(cancel)
 		status.SetText("Working…")
@@ -631,6 +638,11 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 					return
 				}
 				update()
+				// Settings can be edited or switched while the probe is in flight.
+				// Neither success nor failure belongs to the new destination.
+				if cfg.LlamaServer.Mode == llamaserver.ModeExternal && (group.dirty || tested != selection.localProfile) {
+					return
+				}
 				if err != nil {
 					dialog.ShowError(err, w)
 				} else if !stopping && cfg.LlamaServer.Mode == llamaserver.ModeExternal {
@@ -646,6 +658,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	empty := caption("Choose a local preset or select New preset… to set up a model.")
 	display := func(id string) {
 		selected = id
+		selection.selectProfile(id, profiles[id])
 		if value, ok := profiles[id]; ok {
 			empty.Hide()
 			form.Show()
@@ -665,7 +678,6 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		create:  func(entry *widget.Entry, save func(string, llamaserver.Profile)) { newLocalPreset(w, entry, save) },
 		pick: func(id string) {
 			display(id)
-			selection.Profile = id
 			a.saveConfig()
 		},
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oukeidos/focst/internal/apperrors"
 	"github.com/oukeidos/focst/internal/srt"
 	"github.com/oukeidos/focst/internal/translation"
 )
@@ -97,8 +98,16 @@ func Repair(ctx context.Context, client JSONCompleter, sourceSegments, translate
 			err = fmt.Errorf("empty cleanup response")
 		}
 		if err != nil {
-			record.Status, record.Reason = "error", err.Error()
+			record.Status, record.Reason = "error", apperrors.PublicMessage(err)
 			result.Records = append(result.Records, record)
+			result.RequestErrors++
+			kind, _ := apperrors.KindOf(err)
+			if result.RequestError == nil || kind == apperrors.KindAuth {
+				result.RequestError = err
+			}
+			if kind == apperrors.KindAuth {
+				break // Every remaining candidate would use the same credentials.
+			}
 			continue
 		}
 		proposed, status, reason, hits := validateRepairResponse(completion.Content, candidate, sourceText, before, scripts, cfg.ProtectedRenderings)

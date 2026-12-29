@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -87,6 +88,21 @@ func TestRunRepair_StatsPrinting(t *testing.T) {
 		}
 		if statsCalls != 1 {
 			t.Fatalf("expected stats to be printed once, got %d calls", statsCalls)
+		}
+	})
+
+	t.Run("failed_full_retry_reports_separate_log", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "new session.json")
+		runRepairPipeline = func(_ context.Context, _ pipeline.Config) (pipeline.RepairResult, error) {
+			return pipeline.RepairResult{RecoveryLogPath: path}, errors.New("partial retry")
+		}
+		cmd := newRepairCmd()
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+		forced := *opts
+		forced.forceRepair = true
+		if err := runRepair(cmd, args, &forced); err == nil || !bytes.Contains(stderr.Bytes(), []byte(path)) {
+			t.Fatalf("missing retry log location: %v, %s", err, stderr.String())
 		}
 	})
 

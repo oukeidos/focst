@@ -43,7 +43,7 @@ func newRepairCmd() *cobra.Command {
 
 	cmd.SetUsageTemplate(subcommandUsageTemplate)
 	cmd.Flags().StringVar(&opts.namesPath, "names", "", "Original names file for a session with an in-memory dictionary")
-	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Ignore existing output and re-translate all chunks")
+	cmd.Flags().BoolVar(&opts.forceRepair, "force-repair", false, "Translate all chunks again. Incomplete retries preserve the original session and save new progress separately")
 	cmd.Flags().BoolVar(&opts.reuseOutput, "reuse-output", false, "Use edited or unverified partial output and save the result separately")
 	cmd.MarkFlagsMutuallyExclusive("reuse-output", "force-repair")
 	cmd.Flags().DurationVar(&opts.translationTimeout, "translation-timeout", 0, "Override the saved per-attempt timeout (e.g. 120s, 0 disables)")
@@ -85,6 +85,7 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 		if log.NamesID == "" || log.NamesPath != "" {
 			return fmt.Errorf("--names requires a session with an in-memory dictionary")
 		}
+		cfg.NamesPath = opts.namesPath
 		cfg.NamesMapping, err = loadNamesMapping(opts.namesPath, log.SourceLang, log.TargetLang)
 		if err != nil {
 			return err
@@ -116,6 +117,9 @@ func runRepair(cmd *cobra.Command, args []string, opts *repairOptions) error {
 	result, err := runRepairPipeline(ctx, cfg)
 	if result.OutputPath != "" {
 		logger.Info("Repair output", "path", result.OutputPath, "remaining", result.FailedChunks)
+	}
+	if result.RecoveryLogPath != "" && result.RecoveryLogPath != logPath {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Original session preserved. Resume the new translation using %s\n", result.RecoveryLogPath)
 	}
 
 	if err == nil || shouldPrintRepairStats(result) {

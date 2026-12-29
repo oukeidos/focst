@@ -329,6 +329,33 @@ func SaveSessionLog(path string, log *SessionLog) error {
 	return files.CreateNew(path, data, 0600)
 }
 
+// SaveSeparateSession keeps relative paths valid by staying beside the old
+// log. Each log must own its own temporary glossary so either can finish first.
+func SaveSeparateSession(previous string, log SessionLog) (string, error) {
+	path := GenerateRecoveryPath(filepath.Join(filepath.Dir(previous), filepath.Base(log.OutputPath)))
+	if log.TemporaryGlossary {
+		data, err := os.ReadFile(ResolveInputPath(previous, log.GlossaryPath))
+		if err != nil {
+			return "", err
+		}
+		if fmt.Sprintf("sha256:%x", sha256.Sum256(data)) != log.GlossaryChecksum {
+			return "", fmt.Errorf("temporary glossary changed during repair")
+		}
+		copyPath := path + ".glossary.json"
+		if err := files.CreateNew(copyPath, data, 0600); err != nil {
+			return "", err
+		}
+		log.GlossaryPath = filepath.Base(copyPath)
+	}
+	if err := SaveSessionLog(path, &log); err != nil {
+		if log.TemporaryGlossary {
+			_ = os.Remove(path + ".glossary.json")
+		}
+		return "", err
+	}
+	return path, nil
+}
+
 // GenerateRecoveryPath creates a unique filename for the recovery session log.
 // Logic:
 // 1. [basename]_recovery.json

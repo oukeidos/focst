@@ -3,11 +3,11 @@ package pipeline
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/oukeidos/focst/internal/chunker"
+	"github.com/oukeidos/focst/internal/files"
 	"github.com/oukeidos/focst/internal/glossary"
 	"github.com/oukeidos/focst/internal/llamaserver"
 	"github.com/oukeidos/focst/internal/localllm"
@@ -352,23 +352,8 @@ func (c Config) Validate() error {
 	if c.SaveGlossaryPath != "" && !c.AutoGlossary {
 		return fmt.Errorf("--save-glossary requires --auto-glossary")
 	}
-	if c.SaveGlossaryPath != "" {
-		path, err := filepath.Abs(c.SaveGlossaryPath)
-		if err != nil {
-			return err
-		}
-		for _, p := range []string{c.InputPath, c.OutputPath, c.NamesPath, c.LogPath} {
-			if p == "" {
-				continue
-			}
-			other, err := filepath.Abs(p)
-			if err != nil {
-				return err
-			}
-			if path == other {
-				return fmt.Errorf("save-glossary must use a separate path from the input, output, dictionary and log")
-			}
-		}
+	if err := c.CheckPaths(); err != nil {
+		return err
 	}
 	if c.GlossaryRuns <= 0 {
 		return fmt.Errorf("glossaryRuns must be greater than 0, got %d", c.GlossaryRuns)
@@ -378,9 +363,6 @@ func (c Config) Validate() error {
 	}
 	if c.DetectResidue || c.RepairResidue {
 		if _, _, err := residue.ParseScriptList(c.ResidueScripts); err != nil {
-			return err
-		}
-		if err := c.validateCleanupPaths(c.OutputPath); err != nil {
 			return err
 		}
 	} else if c.SaveResidueCandidatesPath != "" || c.ResidueReportPath != "" {
@@ -459,4 +441,17 @@ func (c Config) ChunkPlanOptions() chunker.PlanOptions {
 		ContextSize:         c.ContextSize,
 		EnableSentenceAware: c.SentenceAwareChunks && c.ChunkBoundaryPlanner != ChunkBoundaryPlannerOff,
 	}
+}
+
+// CheckPaths also protects command-only inputs such as an instructions file.
+// CLI callers run this before initializing the JSONL logger.
+func (c Config) CheckPaths(extraInputs ...string) error {
+	inputs := append([]string{c.InputPath, c.NamesPath, c.GlossaryPath,
+		c.LlamaServer.ModelPath, c.LlamaServer.MTPPath, c.LlamaServer.ServerBin}, extraInputs...)
+	err := files.CheckPaths(inputs, c.OutputPath, c.LogPath, c.LlamaServer.LogFile,
+		c.ResidueReportPath, c.SaveResidueCandidatesPath, c.SaveGlossaryPath)
+	if err != nil && c.SaveGlossaryPath != "" {
+		return fmt.Errorf("checking job paths including --save-glossary: %w", err)
+	}
+	return err
 }
