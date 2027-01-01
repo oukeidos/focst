@@ -1,12 +1,73 @@
 package residue
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/oukeidos/focst/internal/language"
 	"github.com/oukeidos/focst/internal/srt"
 )
+
+func TestDetectSeparateResidueRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, target string
+		want                 []string
+	}{
+		{"two readings", "「いけさざえ」と「いきさざえ」", "'이케사ざえ'와 '이키사ざえ' 중", []string{"ざえ", "ざえ"}},
+		{"repeated tail", "いきさざえ いけさざえ…", "이키사ざえ, 이케사ざえ…", []string{"ざえ", "ざえ"}},
+		{"one reading", "「いきさざえ」でしたよ", "'이키사ざえ'였어요", []string{"ざえ"}},
+		{"different runs", "あれからずっとここ", "그때から 계속\n여기ここ", []string{"から", "ここ"}},
+		{"normalized", "カタとカナ", "앞ｶﾀ 뒤ｶﾅ", []string{"カタ", "カナ"}},
+		{"no reuse", "いきさざえ", "이키사ざえ 이케사ざえ", nil},
+		{"wrong order", "いけさざえ", "앞ざえ 뒤いけ", nil},
+		{"one unrelated", "いきさざえ", "이키사ざえ 다른말かな", nil},
+		{"no gaps inside run", "いきさざえ", "남은いきざえ", nil},
+		{"clean", "いきさざえ いけさざえ", "이키사자에, 이케사자에", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := []srt.Segment{{ID: 1, Lines: []string{tc.source}}}
+			target := []srt.Segment{{ID: 1, Lines: strings.Split(tc.target, "\n")}}
+			a, err := Detect(source, target, DetectOptions{ScriptSpec: "Hiragana,Katakana"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == nil {
+				if len(a.Candidates) != 0 {
+					t.Fatalf("unexpected candidates: %+v", a.Candidates)
+				}
+				return
+			}
+			if len(a.Candidates) != 1 {
+				t.Fatalf("want one candidate, got %d", len(a.Candidates))
+			}
+			got := a.Candidates[0]
+			if !slices.Equal(got.Residues, tc.want) || got.FilteredTargetText != strings.Join(tc.want, "") {
+				t.Fatalf("got %+v, want runs %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutoDetectRepeatedResidueOncePerCue(t *testing.T) {
+	source := []srt.Segment{
+		{ID: 1, Lines: []string{"いけさざえといきさざえ"}},
+		{ID: 2, Lines: []string{"ほかのことば"}},
+	}
+	target := []srt.Segment{
+		{ID: 1, Lines: []string{"이케사ざえ와 이키사ざえ"}},
+		// Keep Hiragana below the automatic selection threshold.
+		{ID: 2, Lines: []string{strings.Repeat("한국어 문장 ", 50)}},
+	}
+	a, err := Detect(source, target, DetectOptions{ScriptSpec: AutoScripts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Candidates) != 1 || a.Candidates[0].ID != 1 ||
+		!slices.Equal(a.Candidates[0].Residues, []string{"ざえ", "ざえ"}) {
+		t.Fatalf("expected both fragments in one candidate, got %+v", a.Candidates)
+	}
+}
 
 func TestDetectSelectedScriptResidue(t *testing.T) {
 	source := []srt.Segment{

@@ -211,6 +211,8 @@ focst scripts --examples
 focst residue detect episode.srt episode_ko.srt --residue-scripts Hiragana,Katakana
 ```
 
+When several fragments remain in one cue, FoCST matches them in order against the source after filtering for the selected writing systems. Each repeated fragment needs its own match.
+
 **Detect and repair** or `--repair-residue` sends one extra request per flagged cue to the translation model, including neighboring dialogue. To repair an existing file, specify the scripts to scan or supply a saved candidate list with `--residue-candidates`.
 
 ```sh

@@ -99,17 +99,22 @@ func NormalizeText(input string) string {
 	return norm.NFKC.String(html.UnescapeString(input))
 }
 
+func selectedScript(r rune, scripts []Script) string {
+	if unicode.IsLetter(r) {
+		for _, script := range scripts {
+			if unicode.Is(script.Table, r) {
+				return script.Name
+			}
+		}
+	}
+	return ""
+}
+
 func FilterSelectedScripts(input string, scripts []Script) string {
 	var b strings.Builder
 	for _, r := range NormalizeText(input) {
-		if !unicode.IsLetter(r) {
-			continue
-		}
-		for _, script := range scripts {
-			if unicode.Is(script.Table, r) {
-				b.WriteRune(r)
-				break
-			}
+		if selectedScript(r, scripts) != "" {
+			b.WriteRune(r)
 		}
 	}
 	return b.String()
@@ -118,14 +123,8 @@ func FilterSelectedScripts(input string, scripts []Script) string {
 func ScriptsPresent(input string, scripts []Script) []string {
 	seen := map[string]struct{}{}
 	for _, r := range NormalizeText(input) {
-		if !unicode.IsLetter(r) {
-			continue
-		}
-		for _, script := range scripts {
-			if unicode.Is(script.Table, r) {
-				seen[script.Name] = struct{}{}
-				break
-			}
+		if name := selectedScript(r, scripts); name != "" {
+			seen[name] = struct{}{}
 		}
 	}
 	out := make([]string, 0, len(seen))

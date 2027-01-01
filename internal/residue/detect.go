@@ -78,12 +78,14 @@ func Detect(sourceSegments, translatedSegments []srt.Segment, opts DetectOptions
 		target := translatedSegments[i]
 		sourceText := strings.Join(source.Lines, "\n")
 		targetText := strings.Join(target.Lines, "\n")
-		filteredSource := FilterSelectedScripts(sourceText, scripts)
-		filteredTarget := FilterSelectedScripts(targetText, scripts)
-		if filteredTarget == "" || filteredSource == "" {
+		runs := strings.FieldsFunc(NormalizeText(targetText), func(r rune) bool {
+			return selectedScript(r, scripts) == ""
+		})
+		if len(runs) == 0 {
 			continue
 		}
-		if !strings.Contains(filteredSource, filteredTarget) {
+		filteredSource := FilterSelectedScripts(sourceText, scripts)
+		if !containsRuns(filteredSource, runs) {
 			continue
 		}
 		artifact.Candidates = append(artifact.Candidates, Candidate{
@@ -94,11 +96,24 @@ func Detect(sourceSegments, translatedSegments []srt.Segment, opts DetectOptions
 			CurrentText:        targetText,
 			Scripts:            ScriptsPresent(targetText, scripts),
 			FilteredSourceText: filteredSource,
-			FilteredTargetText: filteredTarget,
-			Residues:           []string{filteredTarget},
+			FilteredTargetText: strings.Join(runs, ""),
+			Residues:           runs,
 		})
 	}
 	return artifact, nil
+}
+
+// Translated words can separate fragments that were not adjacent in the source.
+// Consume each match so repeated fragments need distinct source occurrences.
+func containsRuns(source string, runs []string) bool {
+	for _, run := range runs {
+		_, rest, ok := strings.Cut(source, run)
+		if !ok {
+			return false
+		}
+		source = rest
+	}
+	return true
 }
 
 func validateAligned(sourceSegments, translatedSegments []srt.Segment) error {

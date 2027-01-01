@@ -5,7 +5,7 @@ import "fmt"
 // Version is the release version embedded in the binary.
 // It can be overridden at build time via:
 // go build -ldflags "-X github.com/oukeidos/focst/internal/version.Version=$VERSION"
-var Version = "0.3.1"
+var Version = "0.3.2"
 
 // Commit is the git commit hash embedded in the binary.
 // It can be overridden at build time via:
