@@ -41,7 +41,7 @@ func externalApp(t *testing.T, url string) *focstApp {
 func endpointField(t *testing.T, a *focstApp, url string) *settingEntry {
 	t.Helper()
 	a.showSettingsWindow()
-	for _, field := range widgets[*settingEntry](a.panel.content) {
+	for _, field := range widgets[*settingEntry](presetSection(t, a.panel.content, "Server settings").Detail) {
 		if field.Text == url {
 			return field
 		}
@@ -251,12 +251,17 @@ func TestSaveErrorTakesPrecedenceOverStop(t *testing.T) {
 
 func translationOverrides(t *testing.T, view fyne.CanvasObject) *widget.AccordionItem {
 	t.Helper()
+	return presetSection(t, view, "Advanced translation settings")
+}
+
+func presetSection(t *testing.T, view fyne.CanvasObject, title string) *widget.AccordionItem {
+	t.Helper()
 	for _, box := range widgets[*widget.Accordion](view) {
-		if strings.HasPrefix(box.Items[0].Title, "Translation overrides") {
+		if strings.HasPrefix(box.Items[0].Title, title) {
 			return box.Items[0]
 		}
 	}
-	t.Fatal("missing overrides")
+	t.Fatal("missing", title)
 	return nil
 }
 
@@ -267,7 +272,7 @@ func TestLocalPresetOverrides(t *testing.T) {
 	box := translationOverrides(t, p.content)
 	selects := widgets[*settingSelect](box.Detail)
 	fields := widgets[*settingEntry](box.Detail)
-	if box.Open || box.Title != "Translation overrides (0)" || selects[0].Selected != "Use global (Off)" || selects[1].Selected != "Use global (Detect only)" {
+	if box.Open || box.Title != "Advanced translation settings · Global defaults" || selects[0].Selected != "Use global (Off)" || selects[1].Selected != "Use global (Detect only)" {
 		t.Fatal(box.Title, selects[0].Selected, selects[1].Selected)
 	}
 	selects[1].SetSelected(cleanupRepair)
@@ -280,7 +285,7 @@ func TestLocalPresetOverrides(t *testing.T) {
 	}
 	fields[2].SetText("40")
 	fields[5].SetText("0")
-	if !p.flush() || box.Title != "Translation overrides (6)" {
+	if !p.flush() || box.Title != "Advanced translation settings · 6 custom values" {
 		t.Fatal(box.Title)
 	}
 	p.selectPage("Advanced")
@@ -299,7 +304,7 @@ func TestLocalPresetOverrides(t *testing.T) {
 	a.loadConfig()
 	a.showSettingsWindow()
 	box = translationOverrides(t, a.panel.content)
-	if box.Title != "Translation overrides (6)" || widgets[*settingSelect](box.Detail)[1].Selected != cleanupRepair {
+	if box.Title != "Advanced translation settings · 6 custom values" || widgets[*settingSelect](box.Detail)[1].Selected != cleanupRepair {
 		t.Fatal(box.Title)
 	}
 	a.config.CleanupMode = cleanupOff
@@ -317,7 +322,7 @@ func TestLocalPresetOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.config.applyAdvanced(&cfg)
-	if box.Title != "Translation overrides (0)" || cfg.AutoGlossary || cfg.RepairResidue || cfg.DetectResidue || cfg.ContextSize != 5 || cfg.TranslationTimeout != 30*time.Second {
+	if box.Title != "Advanced translation settings · Global defaults" || cfg.AutoGlossary || cfg.RepairResidue || cfg.DetectResidue || cfg.ContextSize != 5 || cfg.TranslationTimeout != 30*time.Second {
 		t.Fatal("reset did not restore global values")
 	}
 	a.closeSettings(a.panel)

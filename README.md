@@ -108,11 +108,17 @@ For a regional adaptation, pick a specific target such as `pt-PT`. FoCST rejects
 </details>
 
 <details>
-<summary><strong>Translation overrides for custom presets</strong></summary>
+<summary><strong>Advanced translation settings for presets</strong></summary>
 
-Set desktop defaults in **Settings → Advanced**. To change them for one model, open **Settings → Translation**, select a saved cloud or local preset and expand **Translation overrides**. For a built-in cloud model, use **Save as…** first.
+Set desktop defaults in **Settings → Advanced**. Open **Settings → Translation** and choose **Cloud** or **Local**. The **Preset** list switches between saved configurations.
 
-The number in the heading counts the settings saved for this preset. You can override automatic glossary generation, chunk sizes, sentence-aware planning, context, attempts, timeout, preprocessing, postprocessing, language rules and source text cleanup.
+- **New preset** starts with a blank name and the default settings for the chosen provider or server type.
+- **Duplicate** shows the source and suggests a new name. Confirm to select an independent copy with the same model, server or subtitle layout, and translation settings. Settings that follow global defaults keep following them.
+- Built-in cloud presets are read-only. Custom presets save edits automatically and support **Rename** and **Delete**.
+
+Expand **Advanced translation settings** to see the values for the selected preset.
+
+The heading shows whether you use global defaults or how many settings you customized. You can override automatic glossary generation, chunk sizes, sentence-aware planning, context, attempts, timeout, preprocessing, postprocessing, language rules and source text cleanup.
 
 - Choose **Use global** or clear a numeric field to inherit future changes. The control shows the current default.
 - Enter `0` for no context, no timeout or automatic minimum and maximum chunk sizes. A saved zero stays in effect when defaults change.
@@ -125,7 +131,7 @@ The CLI reads the same overrides with `--preset` and `--local-preset`. Unset fie
 <details>
 <summary><strong>Cloud models, presets and reasoning levels</strong></summary>
 
-Click the model name in the main window to switch presets. In **Settings → Translation → Cloud**, choose **New preset…** to enter a provider and any model ID that supports the required output format.
+Click the model name in the main window to switch presets. In **Settings → Translation → Cloud**, choose **New preset** to enter a provider and any model ID that supports the required output format.
 
 | Built-in preset | CLI shortcut | Default route | Reasoning |
 | --- | --- | --- | --- |
@@ -144,7 +150,7 @@ focst translate in.srt out.srt --mode openrouter --model openai/gpt-6-luna --rea
 
 **Model default** omits the reasoning setting. **None** explicitly requests no reasoning on models that support it. For a single run, `--thinking-level=` clears the saved Gemini setting and `--reasoning-effort=` clears the saved OpenAI or OpenRouter effort. Gemini uses the model's default temperature. OpenRouter also accepts `--openrouter-reasoning-enabled` and `--openrouter-reasoning-max-tokens`. Choose either an effort or a token budget.
 
-**Save as…** copies a preset. Edits to a named preset save automatically. Editing a built-in preset leaves the original intact. Use `--preset "My cloud preset"` to load a saved preset by its exact name. Explicit CLI options override preset values for that run. A failed request never switches providers automatically.
+Older unnamed cloud settings that differ from the built-ins are saved as **Imported cloud preset** on upgrade. Use `--preset "My cloud preset"` to load a saved preset by its exact name. Explicit CLI options override preset values for that run. A failed request never switches providers automatically.
 
 </details>
 
@@ -153,7 +159,7 @@ focst translate in.srt out.srt --mode openrouter --model openai/gpt-6-luna --rea
 
 For local inference, supply a compatible GGUF model and llama.cpp, or connect to a server you trust. Local translation needs no cloud key. To keep subtitle text on your computer, run the server on the same computer and skip optional web-based name extraction.
 
-**Managed server.** In **Translation → Local → Preset → New preset…**, choose **Managed llama.cpp** and select the model file. To enable multi-token prediction (MTP), also select a compatible draft GGUF. Set the executable in **Server options** if `llama-server` is outside `PATH`. The default server uses `127.0.0.1:9931`, one slot, a 16,384-token context and an 8,192-token output limit.
+**Managed server.** In **Settings → Translation → Local → New preset**, choose **Managed llama.cpp** and select the model file. To enable multi-token prediction (MTP), also select a compatible draft GGUF. Set the executable in **Server settings** if `llama-server` is outside `PATH`. The default server uses `127.0.0.1:9931`, one slot, a 16,384-token context and an 8,192-token output limit.
 
 **Existing server.** Choose **External server**, enter its URL ending in `/v1` and match the model ID to the server alias.
 
@@ -175,7 +181,7 @@ FoCST normally stops a server it started after the job. Choose **Keep loaded unt
 
 Open **Settings → Instructions**, enter guidance and turn on **Use instructions**. For example, “The two detectives are old friends. Use informal speech between them and formal speech with witnesses.”
 
-Instructions start off with an empty editor and no built-in presets. **Save as…** saves a named copy. **New preset…** starts blank. **Free text** returns to your separate draft. Deleting the selected preset turns instructions off.
+Instructions start off with an empty editor and no built-in presets. **New preset** starts blank. **Duplicate** creates a named copy of the current draft or preset. **Free text** returns to your separate draft. Deleting the selected preset turns instructions off.
 
 The CLI shares saved names with the GUI. Choose at most one source per job. Without a flag, the CLI adds no instructions.
 
@@ -203,7 +209,7 @@ focst translate next.srt next_ko.srt --glossary-file terms.json
 
 If generation fails, FoCST warns you and continues without the glossary. A normal `NONE` response means the model found no terms. Reuse a cloud glossary across cloud providers with the same language pair and direction. Resume reuses the saved glossary.
 
-**Local glossary.** Off by default. Enable it in **Advanced → Local glossary**, in a local preset’s **Translation overrides** or with `--auto-glossary`. You can also run `focst glossary extract` separately. The local method examines windows of subtitle chunks. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` also select this method on OpenRouter.
+**Local glossary.** Off by default. Enable it in **Advanced → Local glossary**, in a local preset’s **Advanced translation settings** or with `--auto-glossary`. You can also run `focst glossary extract` separately. The local method examines windows of subtitle chunks. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` also select this method on OpenRouter.
 
 **Names.** In **Settings → Names**, edit a dictionary or use **Extract** to search the web via OpenRouter or OpenAI. This optional search uses its own provider, requires a key and can incur charges even if you translate locally. Review the results before choosing **Use for session**, **Save as new** or **Overwrite**.
 
@@ -228,7 +234,7 @@ focst residue detect episode.srt episode_ko.srt --residue-scripts Hiragana,Katak
 
 When several fragments remain in one cue, FoCST matches them in order against the source after filtering for the selected writing systems. Each repeated fragment needs its own match.
 
-To repair text only with selected models, leave **After translation** on **Detect only**. In each saved preset, choose **Translation overrides → Source text cleanup → Detect and repair**. An explicit preset mode takes priority even when the global default is **Off**. Previously enabled local repair settings carry over automatically. In the CLI, pass `--repair-residue=false` for detection only or `--detect-residue=false` to skip cleanup for one run.
+To repair text only with selected models, leave **After translation** on **Detect only**. In each saved preset, choose **Advanced translation settings → Source text cleanup → Detect and repair**. An explicit preset mode takes priority even when the global default is **Off**. Previously enabled local repair settings carry over automatically. In the CLI, pass `--repair-residue=false` for detection only or `--detect-residue=false` to skip cleanup for one run.
 
 **Detect and repair** or `--repair-residue` sends one extra request per flagged cue to the translation model, including neighboring dialogue. To repair an existing file, specify the scripts to scan or supply a saved candidate list with `--residue-candidates`.
 

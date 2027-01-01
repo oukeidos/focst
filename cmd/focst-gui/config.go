@@ -196,15 +196,43 @@ func loadSelection(p fyne.Preferences) selection {
 				s.CloudName = ""
 			}
 		}
+		if s.CloudName == "" && stored.CloudName == "" {
+			s.importCloudPreset(p)
+		}
 		if stored.Custom != nil {
 			s.save(p)
 		}
 		return s
 	}
 	if old := legacyGoogleChoice(p); old.Model != "" {
-		return selection{Cloud: old}
+		s := selection{Cloud: old}
+		s.importCloudPreset(p)
+		return s
 	}
 	return selection{Cloud: pipeline.CloudPresets()[0].Choice()}
+}
+
+// Preserve the last unnamed cloud configuration from older versions as a
+// named preset. Never write over an existing preset or a damaged store.
+func (s *selection) importCloudPreset(p fyne.Preferences) {
+	for _, preset := range pipeline.CloudPresets() {
+		if s.Cloud == preset.Choice() {
+			return
+		}
+	}
+	saved, err := pipeline.LoadSavedPresets()
+	if err != nil {
+		logger.Warn("Could not load cloud presets for migration", "error", err)
+		return
+	}
+	name := availablePresetName(saved, "Imported cloud preset")
+	if err := saved.Change("", name, s.Cloud); err != nil {
+		logger.Warn("Could not import cloud preset", "error", err)
+		return
+	}
+	s.CloudName = name
+	s.Cloud = saved[name]
+	s.save(p)
 }
 
 func legacyGoogleChoice(p fyne.Preferences) cloudChoice {

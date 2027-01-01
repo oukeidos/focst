@@ -1,7 +1,6 @@
 package main
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -19,7 +18,7 @@ func TestInstructionEditor(t *testing.T) {
 	picker := widgets[*settingSelect](p.content)[0]
 	editor := widgets[*settingEntry](p.content)[0]
 	enabled := widgets[*settingCheck](p.content)[0]
-	if enabled.Checked || editor.Text != "" || !editor.MultiLine || picker.Selected != "" || !slices.Equal(picker.Options, []string{"New preset…"}) {
+	if enabled.Checked || editor.Text != "" || !editor.MultiLine || picker.Selected != "" || len(picker.Options) != 0 {
 		t.Fatal("expected empty initial state")
 	}
 	canvas := p.window.Canvas()
@@ -42,10 +41,10 @@ func TestInstructionEditor(t *testing.T) {
 	if a.config.Instructions.Active() != draft || !a.home.name.Visible() {
 		t.Fatal("missing draft")
 	}
-	press(t, p.content, "Save as…")
+	press(t, p.content, "Duplicate")
 	submit("영화")
 	editor.SetText("영화 대사")
-	picker.SetSelected("New preset…")
+	press(t, p.content, "New preset")
 	submit("Docs")
 	if editor.Text != "" || a.home.name.Visible() {
 		t.Fatal("new preset copied old instructions")

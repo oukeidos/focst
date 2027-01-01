@@ -44,6 +44,20 @@ func TestSelectionMigration(t *testing.T) {
 	}
 }
 
+func copyCloudPreset(t *testing.T, p *settingsPanel, name string) {
+	t.Helper()
+	press(t, p.content, "Duplicate")
+	entry, ok := p.window.Canvas().Focused().(*widget.Entry)
+	if !ok {
+		t.Fatal("missing copy name field")
+	}
+	entry.SetText(name)
+	entry.OnSubmitted(name)
+	if got := widgets[*settingSelect](p.content)[0].Selected; got != name {
+		t.Fatalf("got %q after copying to %q", got, name)
+	}
+}
+
 func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 	p := guiFixture(t).Preferences()
 	for _, tc := range []struct{ provider, service, id, level string }{
@@ -51,8 +65,15 @@ func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 		{"Google", "gemini", "gemini-experimental", modelDefault},
 		{"OpenAI", "openai", "custom-version", "low"},
 	} {
+		sel := selection{Cloud: pipeline.CloudPresets()[0].Choice()}
+		sel.Cloud.Model = "vendor/legacy"
+		sel.save(p)
+		sel = loadSelection(p)
+		if sel.CloudName == "" {
+			t.Fatal("unnamed model was not migrated")
+		}
 		panel := &settingsPanel{}
-		a := &focstApp{config: AppConfig{Selection: loadSelection(p), TargetLang: "ko"}}
+		a := &focstApp{config: AppConfig{Selection: sel, TargetLang: "ko"}}
 		s := &a.config.Selection
 		view := a.cloudEditor(panel)
 		fields := widgets[*settingSelect](view)
@@ -65,7 +86,7 @@ func TestCloudEditorCustomModelRoundTrip(t *testing.T) {
 		model.SetText(tc.id)
 		fields[2].SetSelected(tc.level)
 		model.OnSubmitted(model.Text)
-		if s.Cloud.Provider != tc.service || s.Cloud.Model != tc.id || preset.Selected != "" || s.CloudName != "" {
+		if s.Cloud.Provider != tc.service || s.Cloud.Model != tc.id || preset.Selected != sel.CloudName || s.CloudName != sel.CloudName {
 			t.Fatal(s)
 		}
 		if saved := loadSelection(p); saved != *s {
@@ -139,6 +160,7 @@ func TestRouteDraftsAndProfilePreservation(t *testing.T) {
 	a.config.Selection.Profile = "demo"
 	a.showSettingsWindow()
 	p := a.panel
+	copyCloudPreset(t, p, "Cloud copy")
 	fields := widgets[*settingEntry](p.content)
 	fields[1].SetText("6")
 	if !p.flushFor("cloud") || !loadSelection(app.Preferences()).Cloud.PresetLevel {
@@ -194,12 +216,12 @@ func TestNamedCloudPresets(t *testing.T) {
 			t.Fatal(preset.Selected, a.config.Selection)
 		}
 	}
-	save("Save as…", "Sol fast")
+	save("Duplicate", "Sol fast")
 	reasoning.SetSelected("low")
 	limit.SetSelectedIndex(1)
 	edit[1].SetText("4")
 	edit[2].SetText("8192")
-	save("Save as…", "Second")
+	save("Duplicate", "Second")
 	reasoning.SetSelected("xhigh")
 	edit[1].SetText("8")
 	save("Rename", "Sol 정밀")
@@ -271,10 +293,14 @@ func TestRetireMigratedCloudSlot(t *testing.T) {
 	edited := old
 	edited.Concurrency = 3
 	save(edited, "")
-	if got := loadSelection(p); got.Cloud != edited {
+	got = loadSelection(p)
+	if got.Cloud != edited || got.CloudName == "" || loadSelection(p) != got {
 		t.Fatal(got)
 	}
-	saved := pipeline.SavedPresets{}
+	saved, err := pipeline.LoadSavedPresets()
+	if err != nil || len(saved) != 1 || saved[got.CloudName] != edited {
+		t.Fatal(saved, err)
+	}
 	if err := saved.Change("", "Carbon", old); err != nil {
 		t.Fatal(err)
 	}
@@ -292,6 +318,7 @@ func TestNewCloudPresetDialog(t *testing.T) {
 	original := pipeline.CloudPresets()[2].Choice()
 	original.Concurrency, original.PromptCPL = 2, true
 	original.MaxTokens = 4567
+	original.Overrides.Cleanup = "repair"
 	saved := pipeline.SavedPresets{}
 	if err := saved.Change("", "Original", original); err != nil {
 		t.Fatal(err)
@@ -304,7 +331,7 @@ func TestNewCloudPresetDialog(t *testing.T) {
 	preset := widgets[*settingSelect](view)[0]
 	open := func() *widget.PopUp {
 		t.Helper()
-		preset.SetSelected("New preset…")
+		press(t, view, "New preset")
 		pop, ok := w.Canvas().Overlays().Top().(*widget.PopUp)
 		if !ok {
 			t.Fatal("no creation dialog")
@@ -367,10 +394,10 @@ func TestLocalPresetLifecycle(t *testing.T) {
 		}
 		return pop.Content
 	}
-	if picker.Selected != "" || !slices.Equal(picker.Options, []string{"New preset…"}) {
+	if picker.Selected != "" || len(picker.Options) != 0 || !picker.Disabled() {
 		t.Fatal(picker.Options)
 	}
-	picker.SetSelected("New preset…")
+	press(t, p.content, "New preset")
 	pop := overlay()
 	canvas.Focused().(*widget.Entry).SetText("Gemma")
 	if modes := widgets[*settingSelect](pop); len(modes) != 1 || modes[0].Selected != localServerModes[0] {
@@ -402,7 +429,7 @@ func TestLocalPresetLifecycle(t *testing.T) {
 		}
 	}
 	check("Gemma", 1)
-	picker.SetSelected("New preset…")
+	press(t, p.content, "New preset")
 	press(t, overlay(), "Cancel")
 	check("Gemma", 1)
 	copyOrRename := func(action, name string) {
@@ -412,7 +439,7 @@ func TestLocalPresetLifecycle(t *testing.T) {
 		e.SetText(name)
 		e.OnSubmitted(name)
 	}
-	copyOrRename("Save as…", "Copy")
+	copyOrRename("Duplicate", "Copy")
 	check("Copy", 2)
 	copyOrRename("Rename", "Renamed")
 	check("Renamed", 2)
@@ -427,7 +454,12 @@ func TestLocalPresetLifecycle(t *testing.T) {
 	fields[0].TypedKey(&fyne.KeyEvent{Name: fyne.KeyReturn})
 	want.Launch.ModelAlias = "updated"
 	check("Renamed", 2)
-	widgets[*settingCheck](p.content)[0].SetChecked(false)
+	server := presetSection(t, p.content, "Server settings · Managed llama.cpp")
+	for _, c := range widgets[*settingCheck](server.Detail) {
+		if c.Text == "Use MTP" {
+			c.SetChecked(false)
+		}
+	}
 	want.Launch.MTP = false
 	check("Renamed", 2)
 	del := func() {
@@ -463,8 +495,8 @@ func TestNamedCloudOverrides(t *testing.T) {
 	view := a.panel.content
 	picker := widgets[*settingSelect](view)[0]
 	box := widgets[*widget.Accordion](view)[0]
-	if box.Visible() {
-		t.Fatal("built-in presets must not be editable")
+	if !box.Visible() || !widgets[*settingSelect](box.Items[0].Detail)[0].Disabled() {
+		t.Fatal("built-in advanced settings must be visible and read-only")
 	}
 	picker.SetSelected("First")
 	if !box.Visible() {
@@ -485,11 +517,11 @@ func TestNamedCloudOverrides(t *testing.T) {
 	ctx.SetText("0")
 	ctx.OnSubmitted("0")
 	picker.SetSelected("Second")
-	if box.Items[0].Title != "Translation overrides (0)" || ctx.Text != "" {
+	if box.Items[0].Title != "Advanced translation settings · Global defaults" || ctx.Text != "" {
 		t.Fatal("overrides leaked to another preset")
 	}
 	picker.SetSelected("First")
-	if box.Items[0].Title != "Translation overrides (6)" || ctx.Text != "0" {
+	if box.Items[0].Title != "Advanced translation settings · 6 custom values" || ctx.Text != "0" {
 		t.Fatal("overrides lost")
 	}
 	s := loadSelection(app.Preferences())
@@ -513,7 +545,127 @@ func TestNamedCloudOverrides(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	picker.SetSelected("GPT-6 Luna")
-	if box.Visible() {
-		t.Fatal("overrides visible on built-in preset")
+	if !box.Visible() || !ctx.Disabled() {
+		t.Fatal("switching back to a built-in preset should lock the fields")
+	}
+}
+
+func TestBuiltinCloudDuplicate(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	p := a.panel
+	defer a.closeSettings(p)
+	picker := widgets[*settingSelect](p.content)[0]
+	box := widgets[*widget.Accordion](p.content)[0]
+	box.Open(0)
+	detail := box.Items[0].Detail
+	checkControls := func(locked bool) {
+		t.Helper()
+		if picker.Disabled() || !box.Visible() || !box.Items[0].Open {
+			t.Fatal("preset picker and advanced details must remain accessible")
+		}
+		for _, view := range []fyne.CanvasObject{p.content, detail} {
+			for _, field := range widgets[*settingSelect](view) {
+				if field != picker && (field.Disabled() != locked || field.Visible() == locked) {
+					t.Fatalf("unexpected select state for %q, locked=%v", field.Selected, locked)
+				}
+			}
+			for _, field := range widgets[*settingEntry](view) {
+				if field.Disabled() != locked || field.Visible() == locked {
+					t.Fatalf("unexpected entry state for %q, locked=%v", field.Text, locked)
+				}
+			}
+		}
+	}
+	for _, builtin := range pipeline.CloudPresets() {
+		picker.SetSelected(builtin.DisplayName)
+		checkControls(true)
+		press(t, p.content, "Duplicate")
+		if entry := p.window.Canvas().Focused().(*widget.Entry); entry.Text != builtin.DisplayName+" Copy" {
+			t.Fatal(entry.Text)
+		}
+		press(t, p.window.Canvas().Overlays().Top().(*widget.PopUp).Content, "Cancel")
+		if a.config.Selection.Cloud != builtin.Choice() || picker.Selected != builtin.DisplayName {
+			t.Fatal("cancel changed the built-in preset")
+		}
+		saved, err := pipeline.LoadSavedPresets()
+		if err != nil || len(saved) != 0 {
+			t.Fatal("cancel created a copy", err)
+		}
+	}
+	sol := pipeline.CloudPresets()[0]
+	picker.SetSelected(sol.DisplayName)
+	copyCloudPreset(t, p, "Personal Sol")
+	checkControls(false)
+	if a.config.Selection.Cloud != sol.Choice() {
+		t.Fatal("copy lost model settings")
+	}
+	widgets[*settingSelect](detail)[0].SetSelected("Off")
+	widgets[*settingSelect](p.content)[2].SetSelected("low")
+	picker.SetSelected(sol.DisplayName)
+	checkControls(true)
+	if a.config.Selection.Cloud != sol.Choice() || widgets[*settingSelect](detail)[0].Selected != "Use global (On)" {
+		t.Fatal("edited the original")
+	}
+	picker.SetSelected("Personal Sol")
+	checkControls(false)
+	s := loadSelection(app.Preferences())
+	cfg, err := s.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.config.applyAdvanced(&cfg)
+	if s.CloudName != "Personal Sol" || cfg.AutoGlossary || cfg.ReasoningEffort != "low" || !a.config.CloudGlossary {
+		t.Fatal("copy did not retain its own settings")
+	}
+}
+
+func TestCloudPresetActionsAndGroups(t *testing.T) {
+	app := guiFixture(t)
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	p := a.panel
+	defer a.closeSettings(p)
+	picker := widgets[*settingSelect](p.content)[0]
+	if len(picker.Options) != len(pipeline.CloudPresets()) {
+		t.Fatal("creation action in selector", picker.Options)
+	}
+	original := picker.Selected
+	copyCloudPreset(t, p, original+" Copy")
+	advanced := translationOverrides(t, p.content)
+	widgets[*settingSelect](advanced.Detail)[1].SetSelected(cleanupRepair)
+	source := a.config.Selection.Cloud
+	picker.SetSelected(original)
+	press(t, p.content, "Duplicate")
+	entry := p.window.Canvas().Focused().(*widget.Entry)
+	if entry.Text != original+" Copy 2" {
+		t.Fatal("name collision", entry.Text)
+	}
+	entry.SetText(original + " Copy")
+	if entry.Validate() == nil {
+		t.Fatal("duplicate name accepted")
+	}
+	press(t, p.window.Canvas().Overlays().Top().(*widget.PopUp).Content, "Cancel")
+	picker.Tapped(nil)
+	menu := p.window.Canvas().Focused().(*widget.PopUpMenu)
+	menu.ActivatePrevious()
+	menu.TriggerLast()
+	if picker.Selected != original+" Copy" {
+		t.Fatal("custom group not selectable", picker.Selected)
+	}
+	copyCloudPreset(t, p, "New preset…")
+	if a.config.Selection.Cloud != source {
+		t.Fatal("duplicate lost settings")
+	}
+	widgets[*settingSelect](advanced.Detail)[1].SetSelected(cleanupOff)
+	saved, err := pipeline.LoadSavedPresets()
+	if err != nil || saved[original+" Copy"] != source || saved["New preset…"].Overrides.Cleanup != "off" {
+		t.Fatal("changed source", err)
+	}
+	picker.SetSelected(original)
+	picker.SetSelected("New preset…")
+	if p.window.Canvas().Overlays().Top() != nil || a.config.Selection.CloudName != "New preset…" {
+		t.Fatal("preset name treated as an action")
 	}
 }

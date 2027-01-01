@@ -88,6 +88,7 @@ func TestPanelAutoSaveAndAdvanced(t *testing.T) {
 	a := newFocstApp(app.NewWindow("FoCST"))
 	a.showSettingsWindow()
 	p := a.panel
+	copyCloudPreset(t, p, "My preset")
 	cloud := widgets[*settingSelect](p.content)
 	cloud[3].SetSelectedIndex(1)
 	p.selectPage("Languages")
@@ -287,8 +288,7 @@ func TestSessionDictionaryAndLocalPreset(t *testing.T) {
 	}
 	p.selectPage("Translation")
 	press(t, p.content, "Local")
-	picker := widgets[*settingSelect](p.content)[0]
-	picker.SetSelected("New preset…")
+	press(t, p.content, "New preset")
 	pop := p.window.Canvas().Overlays().Top().(*widget.PopUp)
 	name := p.window.Canvas().Focused().(*widget.Entry)
 	name.SetText("Test preset")
@@ -316,6 +316,7 @@ func TestAutoSaveEntryAndEscape(t *testing.T) {
 	a := newFocstApp(app.NewWindow("FoCST"))
 	a.showSettingsWindow()
 	p := a.panel
+	copyCloudPreset(t, p, "My preset")
 	canvas := p.window.Canvas()
 	fields := widgets[*settingEntry](p.content)
 	model, count := fields[0], fields[1]

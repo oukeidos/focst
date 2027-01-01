@@ -79,9 +79,12 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	limit, concurrency := field(""), field("")
 	cpl := options([]string{"Off"}, "Off")
 	overrides := a.newOverrideEditor(p, false)
+	var fields presetFields
+	readOnly := false
 	help := caption("")
 	editing := false
 	p.updateLayout = func() {
+		defer fields.refresh(readOnly)
 		editing = true
 		defer func() { editing = false }()
 		t, ok := language.GetLanguage(a.config.TargetLang)
@@ -108,16 +111,14 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		level.SetOptions(append([]string{modelDefault}, values...))
 	}
 	inheritedLevel := false
-	populate := func(choice cloudChoice) {
+	populate := func(choice cloudChoice, builtin bool) {
 		editing = true
 		defer func() { editing = false }()
 		inheritedLevel = choice.PresetLevel
+		readOnly = builtin
+		defer fields.refresh(readOnly)
+		overrides.setReadOnly(readOnly)
 		overrides.load(choice.Overrides)
-		if selection.CloudName == "" {
-			overrides.box.Hide()
-		} else {
-			overrides.box.Show()
-		}
 		route.SetOptions(cloudProviders())
 		route.SetSelected(providerName(choice.Provider))
 		model.SetText(choice.Model)
@@ -146,16 +147,12 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 			}
 		}
 	}
-	populate(selection.Cloud)
+	populate(selection.Cloud, selection.CloudName == "")
 	service := func() string { return cloudProviderID(route.Selected) }
-	detachBuiltin := func() {
-		if !editing && selection.CloudName == "" {
-			menu.display("")
-		}
-	}
-	limit.OnChanged = func(string) { detachBuiltin() }
-	concurrency.OnChanged = limit.OnChanged
 	group := p.auto(func() error {
+		if readOnly {
+			return nil
+		}
 		if level.Selected == "" {
 			return fmt.Errorf("choose a reasoning level for this provider")
 		}
@@ -164,23 +161,19 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 			effort = ""
 		}
 		choice := cloudChoice{Provider: service(), Model: strings.TrimSpace(model.Text), Level: effort, Concurrency: integer(concurrency), MaxTokens: integer(limit), PromptCPL: cpl.SelectedIndex() == 1, PresetLevel: inheritedLevel && effort != ""}
-		if selection.CloudName != "" {
-			o, err := overrides.read()
-			if err != nil {
-				return err
-			}
-			choice.Overrides = o
+		o, err := overrides.read()
+		if err != nil {
+			return err
 		}
+		choice.Overrides = o
 		cfg, err := choice.Config()
 		if err != nil {
 			return err
 		}
 		choice.Model = cfg.Model
-		if name := selection.CloudName; name != "" {
-			if saved[name] != choice {
-				if err := saved.Change(name, name, choice); err != nil {
-					return err
-				}
+		if name := selection.CloudName; saved[name] != choice {
+			if err := saved.Change(name, name, choice); err != nil {
+				return err
 			}
 		}
 		selection.Cloud = choice
@@ -191,6 +184,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	group.scope = "cloud"
 	overrides.group = group
 	menu.group = group
+	var form *fyne.Container
 	menu.pick = func(s string) {
 		choice, named := saved[s]
 		selection.CloudName = ""
@@ -201,14 +195,17 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		} else {
 			return
 		}
-		populate(choice)
-		group.changed()
+		selection.Cloud = choice
+		populate(choice, !named)
+		group.dirty = false
+		group.message.Hide()
+		form.Refresh()
+		a.saveConfig()
 	}
 	route.OnChanged = func(_ string) {
 		if editing {
 			return
 		}
-		detachBuiltin()
 		oldLevel := level.Selected
 		editing = true
 		defer func() { editing = false; group.changed() }()
@@ -239,7 +236,6 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		if editing {
 			return
 		}
-		detachBuiltin()
 		editing = true
 		defer func() { editing = false }()
 		previous := level.Selected
@@ -250,7 +246,6 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	}
 	cpl.OnChanged = func(string) {
 		if !editing {
-			detachBuiltin()
 			group.changed()
 		}
 	}
@@ -260,10 +255,16 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		}
 		cpl.OnChanged(value)
 	}
-	form := stack(9, menu.build(initial), columns(labeled("Provider", route), labeled("Model ID", model)), labeled("Reasoning", level),
-		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", limit)),
-		inset(6, 4, 0, 0, widget.NewSeparator()), bold("Subtitle layout"),
-		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help, overrides.box, group.message)
+	form = stack(5, menu.build(initial), widget.NewSeparator(), bold("Model settings"),
+		columns(fields.field("Provider", route, func() string { return route.Selected }), fields.field("Model ID", model, func() string { return model.Text })),
+		container.NewGridWithColumns(3,
+			fields.field("Reasoning", level, func() string { return level.Selected }),
+			fields.field("Concurrent requests", concurrency, func() string { return concurrency.Text }),
+			fields.field("Max output tokens", limit, func() string { return limit.Text })),
+		widget.NewSeparator(), bold("Subtitle layout"),
+		columns(fields.field("Characters per line", cpl, func() string { return cpl.Selected }), labeled("Line breaks", caption("Up to two lines, with natural breaks."))),
+		help, overrides.box, group.message)
+	fields.refresh(readOnly)
 	return form
 }
 
@@ -425,13 +426,14 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		}
 		return s.Selected
 	}
-	advanced := widget.NewAccordion(widget.NewAccordionItem("Server options", stack(7,
+	advanced := stack(7, widget.NewSeparator(),
 		labeled("Executable", fileField(w, bin)), columns(labeled("KV cache", cache), labeled("Reasoning", reasoning)),
 		columns(labeled("Port", port), labeled("Load timeout · seconds", timeout)), columns(labeled("Flash attention", flash), labeled("GPU layers", layers)),
-		gpu, stay, labeled("Extra arguments", extra))))
+		gpu, stay, labeled("Extra arguments", extra))
 	mtpFile := fileField(w, mtpPath)
 	managed := stack(8, labeled("GGUF model", fileField(w, gguf)), columns(labeled("Context size · tokens", ctx), labeled("Parallel slots", slots)), container.NewBorder(nil, nil, mtp, nil, mtpFile), advanced)
 	external := labeled("Server URL", endpoint)
+	serverBox := widget.NewAccordion(widget.NewAccordionItem("Server settings", stack(7, labeled("Server", auto), external, managed)))
 	status := widget.NewLabel("")
 	clearConnection := func(string) {
 		if status.Text == "Connected" {
@@ -468,6 +470,8 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	footer.Add(layout.NewSpacer())
 	footer.Add(status)
 	update := func() {
+		serverBox.Items[0].Title = "Server settings · " + auto.Selected
+		serverBox.Refresh()
 		if a.serverBusy {
 			return
 		}
@@ -676,9 +680,10 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	}
 	start.OnTapped = func() { run(false) }
 	stop.OnTapped = func() { run(true) }
-	form := stack(8, columns(labeled("Server", auto), labeled("Model ID", alias)), external, managed,
-		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)), overrides.box)
-	empty := caption("Choose a local preset or select New preset… to set up a model.")
+	form := stack(5, widget.NewSeparator(), bold("Model settings"),
+		labeled("Model ID", alias), columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)),
+		widget.NewSeparator(), serverBox, overrides.box)
+	empty := caption("Choose a local preset or click New preset to set up a model.")
 	display := func(id string) {
 		selected = id
 		selection.selectProfile(id, profiles[id])
@@ -704,5 +709,5 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 			a.saveConfig()
 		},
 	}
-	return stack(9, menu.build(selected), group.message, empty, form)
+	return stack(5, menu.build(selected), group.message, empty, form)
 }

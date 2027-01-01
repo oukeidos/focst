@@ -4,7 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Added **Translation overrides** to saved local and cloud presets. Customize automatic glossaries, chunking, context, retries, timeouts, subtitle processing and source text cleanup. Each setting inherits its default until you override it. The CLI honors saved overrides unless you pass an explicit flag. Local presets with automatic repair enabled keep **Detect and repair**.
+- Separated **New preset** and **Duplicate** from preset selection in Translation and Instructions. Built-in cloud presets are read-only. Duplicate one to customize it. Existing unnamed cloud settings are preserved on upgrade.
+- Added **Advanced translation settings** to cloud and local presets for glossaries, chunking, context, retries, timeouts, subtitle processing and source text cleanup. Explicit CLI flags take priority over saved values. Local presets with automatic repair enabled keep **Detect and repair**.
 - **Advanced** now has separate defaults for local and cloud glossaries. Local glossary generation remains off by default.
 - Fixed low-contrast text caused by mixing light and dark colors when the system reports no theme preference.
 

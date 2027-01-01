@@ -45,7 +45,10 @@ func (e *settingEntry) FocusLost() {
 	}
 }
 
-type settingSelect struct{ widget.Select }
+type settingSelect struct {
+	widget.Select
+	builtinCount int
+}
 
 func options(values []string, value string) *settingSelect {
 	s := &settingSelect{}
@@ -56,7 +59,22 @@ func options(values []string, value string) *settingSelect {
 	return s
 }
 
+func (s *settingSelect) Tapped(event *fyne.PointEvent) {
+	if s.builtinCount == 0 {
+		s.Select.Tapped(event)
+	} else if !s.Disabled() {
+		s.showPresetGroups()
+	}
+}
+
 func (s *settingSelect) TypedKey(key *fyne.KeyEvent) {
+	if s.builtinCount > 0 && !s.Disabled() {
+		switch key.Name {
+		case fyne.KeySpace, fyne.KeyDown, fyne.KeyUp:
+			s.showPresetGroups()
+			return
+		}
+	}
 	if !forwardEscape(s, key) {
 		s.Select.TypedKey(key)
 	}

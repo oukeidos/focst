@@ -19,6 +19,8 @@ import (
 // validated by the model editor. Refreshing global hints never edits the draft.
 type overrideEditor struct {
 	box            *widget.Accordion
+	fields         presetFields
+	hint           *widget.Label
 	config         *AppConfig
 	draft          userconfig.TranslationOverrides
 	numbers        []overrideNumber
@@ -26,6 +28,7 @@ type overrideEditor struct {
 	refreshChoices []func()
 	group          *autoFields
 	loading        bool
+	readOnly       bool
 	reset          *widget.Button
 }
 
@@ -66,7 +69,12 @@ func (a *focstApp) newOverrideEditor(panel *settingsPanel, local bool) *override
 			}
 			e.changed()
 		}
-		return labeled(label, s)
+		return e.fields.field(label, s, func() string {
+			if global() {
+				return "On"
+			}
+			return "Off"
+		})
 	}
 	numeric := func(label string, value *userconfig.Optional[int], global *int, min, max int, zero string) fyne.CanvasObject {
 		entry := field("")
@@ -79,7 +87,9 @@ func (a *focstApp) newOverrideEditor(panel *settingsPanel, local bool) *override
 		}
 		entry.commit = func() { e.group.flush() }
 		entry.OnSubmitted = func(string) { e.group.flush() }
-		return labeled(label, entry)
+		return e.fields.field(label, entry, func() string {
+			return defaultNumber(*global, zero)
+		})
 	}
 	cleanup := options([]string{"Use global", cleanupOff, cleanupDetect, cleanupRepair}, "Use global")
 	modes := []string{"", userconfig.CleanupOff, userconfig.CleanupDetect, userconfig.CleanupRepair}
@@ -106,7 +116,7 @@ func (a *focstApp) newOverrideEditor(panel *settingsPanel, local bool) *override
 		e.load(userconfig.TranslationOverrides{})
 		e.changed()
 	})
-	hint := "Clear a number to inherit its default. Zero disables the timeout or selects automatic chunk limits."
+	e.hint = caption("Clear a number to inherit its default. Zero disables the timeout or selects automatic chunk limits.")
 	notice := "Repair sends each matching cue and its neighbors to this model. Extra cloud requests may cost more."
 	if local {
 		notice = "Automatic glossary uses multiple local requests. Repair sends each matching cue and its neighbors to this server."
@@ -114,7 +124,7 @@ func (a *focstApp) newOverrideEditor(panel *settingsPanel, local bool) *override
 	body := stack(6,
 		columns(
 			toggle("Automatic glossary", &d.AutoGlossary, func() bool { return c.glossaryDefault(local) }),
-			labeled("Source text cleanup", cleanup)),
+			e.fields.field("Source text cleanup", cleanup, func() string { return c.CleanupMode })),
 		caption(notice), widget.NewSeparator(),
 		columns(
 			numeric("Target cues per chunk", &d.ChunkSize, &c.ChunkSize, 1, maxChunkSizeGUI, ""),
@@ -128,7 +138,7 @@ func (a *focstApp) newOverrideEditor(panel *settingsPanel, local bool) *override
 		columns(
 			numeric("Max attempts per chunk", &d.Attempts, &c.Attempts, 1, math.MaxInt32, strconv.Itoa(translator.DefaultRetryPolicy().MaxAttempts)),
 			numeric("Request timeout · seconds", &d.TimeoutSeconds, &c.TimeoutSeconds, 0, math.MaxInt32, "Off")),
-		caption(hint), widget.NewSeparator(),
+		e.hint, widget.NewSeparator(),
 		columns(
 			toggle("Preprocessing", &d.Preprocess, func() bool { return !c.NoPreprocess }),
 			toggle("Postprocessing", &d.Postprocess, func() bool { return !c.NoPostprocess })),
@@ -136,9 +146,27 @@ func (a *focstApp) newOverrideEditor(panel *settingsPanel, local bool) *override
 			toggle("Preprocessing language rules", &d.LangPreprocess, func() bool { return !c.NoLangPreprocess }),
 			toggle("Postprocessing language rules", &d.LangPostprocess, func() bool { return !c.NoLangPostprocess })),
 		container.NewHBox(e.reset))
-	e.box = widget.NewAccordion(widget.NewAccordionItem("Translation overrides", body))
+	e.box = widget.NewAccordion(widget.NewAccordionItem("Advanced translation settings", body))
 	panel.refreshOverrides = append(panel.refreshOverrides, e.refresh)
 	return e
+}
+
+func defaultNumber(n int, zero string) string {
+	if n == 0 && zero != "" {
+		return zero
+	}
+	return strconv.Itoa(n)
+}
+
+func (e *overrideEditor) setReadOnly(readOnly bool) {
+	e.readOnly = readOnly
+	if readOnly {
+		e.reset.Hide()
+		e.hint.Hide()
+	} else {
+		e.reset.Show()
+		e.hint.Show()
+	}
 }
 
 func (e *overrideEditor) updateCount() {
@@ -153,12 +181,17 @@ func (e *overrideEditor) updateCount() {
 			n++
 		}
 	}
-	title := fmt.Sprintf("Translation overrides (%d)", n)
+	title := "Advanced translation settings · Global defaults"
+	if n == 1 {
+		title = "Advanced translation settings · 1 custom value"
+	} else if n > 1 {
+		title = fmt.Sprintf("Advanced translation settings · %d custom values", n)
+	}
 	if e.box.Items[0].Title != title {
 		e.box.Items[0].Title = title
 		e.box.Refresh()
 	}
-	if n == 0 {
+	if e.readOnly || n == 0 {
 		e.reset.Disable()
 	} else {
 		e.reset.Enable()
@@ -175,12 +208,9 @@ func (e *overrideEditor) refresh() {
 		fn()
 	}
 	for _, f := range e.numbers {
-		v := strconv.Itoa(*f.global)
-		if *f.global == 0 && f.zero != "" {
-			v = f.zero
-		}
-		f.entry.SetPlaceHolder("Use global (" + v + ")")
+		f.entry.SetPlaceHolder("Use global (" + defaultNumber(*f.global, f.zero) + ")")
 	}
+	e.fields.refresh(e.readOnly)
 	e.updateCount()
 }
 
