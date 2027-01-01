@@ -59,7 +59,8 @@ func (c AppConfig) saveOptions(p fyne.Preferences) {
 func (c AppConfig) applyAdvanced(cfg *pipeline.Config) {
 	cfg.AutoGlossary = cfg.Provider != pipeline.ProviderLocal && c.CloudGlossary
 	cfg.DetectResidue = c.CleanupMode != cleanupOff
-	cfg.RepairResidue = c.CleanupMode == cleanupRepair
+	cfg.RepairResidue = c.CleanupMode == cleanupRepair ||
+		(c.CleanupMode == cleanupDetect && cfg.Provider == pipeline.ProviderLocal && cfg.RepairResidue)
 	cfg.ResidueScripts = c.CleanupScripts
 	if cfg.ResidueScripts == "" {
 		cfg.ResidueScripts = "auto"

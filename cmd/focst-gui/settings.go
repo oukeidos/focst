@@ -392,6 +392,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	extra.SetPlaceHolder("One argument per line")
 	auto := options(localServerModes, localServerModes[0])
 	stay := check("Keep loaded until FoCST closes", nil)
+	repair := check("Repair detected text for this preset", nil)
 	mtp := check("Use MTP", nil)
 	gpu := check("Require all layers on GPU", nil)
 	reasoning := options([]string{modelDefault, "off", "on", "auto"}, modelDefault)
@@ -514,6 +515,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 			auto.SetSelectedIndex(1)
 		}
 		stay.SetChecked(p.StayLoaded)
+		repair.SetChecked(p.RepairResidue)
 		mtp.SetChecked(l.MTP)
 		gpu.SetChecked(l.GPUOnly)
 		cache.SetSelected(defaulted(l.CacheType))
@@ -526,6 +528,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		p.Concurrency = integer(concurrency)
 		p.MaxTokens = integer(tokens)
 		p.StayLoaded = stay.Checked
+		p.RepairResidue = repair.Checked
 		l := &p.Launch
 		l.ModelAlias = strings.TrimSpace(alias.Text)
 		l.ServerBin = strings.TrimSpace(bin.Text)
@@ -587,7 +590,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	for _, v := range []*settingSelect{auto, reasoning, cache, flash} {
 		v.OnChanged = func(string) { changed() }
 	}
-	for _, v := range []*settingCheck{stay, mtp, gpu} {
+	for _, v := range []*settingCheck{stay, mtp, gpu, repair} {
 		v.OnChanged = func(bool) { changed() }
 	}
 	run := func(stopping bool) {
@@ -654,7 +657,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	start.OnTapped = func() { run(false) }
 	stop.OnTapped = func() { run(true) }
 	form := stack(8, columns(labeled("Server", auto), labeled("Model ID", alias)), external, managed,
-		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)))
+		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)), repair)
 	empty := caption("Choose a local preset or select New preset… to set up a model.")
 	display := func(id string) {
 		selected = id

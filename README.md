@@ -213,6 +213,8 @@ focst residue detect episode.srt episode_ko.srt --residue-scripts Hiragana,Katak
 
 When several fragments remain in one cue, FoCST matches them in order against the source after filtering for the selected writing systems. Each repeated fragment needs its own match.
 
+To repair text with specific local models, leave **After translation** on **Detect only** and check **Repair detected text for this preset** in each local preset you want to use. **Off** skips cleanup for all presets. **Detect and repair** enables repair for all models. The CLI honors the preset when you use `--local-preset`. Pass `--repair-residue=false` for detection only or `--detect-residue=false` to skip cleanup for that run.
+
 **Detect and repair** or `--repair-residue` sends one extra request per flagged cue to the translation model, including neighboring dialogue. To repair an existing file, specify the scripts to scan or supply a saved candidate list with `--residue-candidates`.
 
 ```sh

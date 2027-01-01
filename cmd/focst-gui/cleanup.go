@@ -64,7 +64,7 @@ func (a *focstApp) cleanupSettings(p *settingsPanel, resetting *bool) (fyne.Canv
 		if mode.Selected == cleanupRepair {
 			note.SetText("Each match sends the cue and its neighbors to the selected model. Cloud requests may cost extra. Intentional text can also match.")
 		} else {
-			note.SetText("Check for untranslated text offline. Review matches after translation. No extra model requests.")
+			note.SetText("Check for untranslated text offline. Local presets with repair enabled send one extra request per match to the selected server.")
 		}
 	}
 	persist := func() {

@@ -250,5 +250,8 @@ func localConfig(name string, p llamaserver.Profile) (pipeline.Config, error) {
 		l.BaseURL = llamaserver.BaseURL(l.Host, l.Port)
 	}
 	l.KeepAlive = p.StayLoaded
-	return pipeline.Config{Provider: pipeline.ProviderLocal, Model: l.ModelAlias, LlamaServer: l, BaseURL: l.BaseURL, MaxTokens: p.MaxTokens, Concurrency: p.Concurrency}, nil
+	return pipeline.Config{
+		Provider: pipeline.ProviderLocal, Model: l.ModelAlias, LlamaServer: l, BaseURL: l.BaseURL,
+		MaxTokens: p.MaxTokens, Concurrency: p.Concurrency, RepairResidue: p.RepairResidue,
+	}, nil
 }

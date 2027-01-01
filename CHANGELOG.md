@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- Added **Repair detected text for this preset** to local presets. The GUI and CLI can now repair untranslated text for selected local models while other presets and cloud translations keep their existing cleanup settings.
+
 ## [0.3.2] - 2027-01-01
 
 - Fixed a bug in the GUI and CLI that could miss untranslated text when several fragments remained in one subtitle cue. FoCST now matches each fragment in order against the source, including repeated fragments. Cleanup still sends one repair request per flagged cue.

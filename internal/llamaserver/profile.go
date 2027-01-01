@@ -21,6 +21,7 @@ type Profile struct {
 	Launch                 LaunchConfig
 	Concurrency, MaxTokens int
 	StayLoaded             bool
+	RepairResidue          bool `json:",omitempty"`
 }
 
 func DefaultProfile() Profile {

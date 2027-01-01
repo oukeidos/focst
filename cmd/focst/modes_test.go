@@ -713,3 +713,47 @@ func TestCleanupFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalPresetResidueRepair(t *testing.T) {
+	isolateCLI(t)
+	p := llamaserver.DefaultProfile()
+	p.Launch.Mode = llamaserver.ModeExternal
+	profiles := llamaserver.Profiles{"plain": p}
+	p.RepairResidue = true
+	profiles["repair"] = p
+	if err := llamaserver.SaveProfiles(profiles); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		preset, flag   string
+		detect, repair bool
+	}{
+		{"plain", "", true, false},
+		{"repair", "", true, true},
+		{"repair", "--repair-residue=false", true, false},
+		{"repair", "--detect-residue=false", false, false},
+		{"plain", "--repair-residue", true, true},
+	} {
+		cmd := newRootCmd()
+		var opts translateOptions
+		cmd.ResetFlags()
+		addTranslateFlags(cmd, &opts)
+		args := []string{"--local-preset", tc.preset}
+		if tc.flag != "" {
+			args = append(args, tc.flag)
+		}
+		if err := cmd.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyResidueOptions(cmd, &opts, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.DetectResidue != tc.detect || cfg.RepairResidue != tc.repair || cfg.ResidueScripts != "auto" {
+			t.Errorf("%v got detect=%t repair=%t scripts=%q", args, cfg.DetectResidue, cfg.RepairResidue, cfg.ResidueScripts)
+		}
+	}
+}

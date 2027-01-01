@@ -248,3 +248,61 @@ func TestSaveErrorTakesPrecedenceOverStop(t *testing.T) {
 		t.Fatal("lost saved subtitle or supplementary error")
 	}
 }
+
+func TestLocalPresetResidueRepair(t *testing.T) {
+	a := externalApp(t, "http://127.0.0.1:1234/v1")
+	a.showSettingsWindow()
+	var repair *settingCheck
+	for _, c := range widgets[*settingCheck](a.panel.content) {
+		if c.Text == "Repair detected text for this preset" {
+			repair = c
+		}
+	}
+	if repair == nil || repair.Checked {
+		t.Fatal("local repair should be available and off by default")
+	}
+	repair.SetChecked(true)
+	a.closeSettings(a.panel)
+	saved, err := llamaserver.LoadProfiles()
+	if err != nil || !saved["Local"].RepairResidue || a.config.CleanupMode != cleanupDetect {
+		t.Fatal("repair must be saved only in the local preset", err)
+	}
+	a.showSettingsWindow()
+	found := false
+	for _, c := range widgets[*settingCheck](a.panel.content) {
+		if c.Text == repair.Text {
+			found = c.Checked
+		}
+	}
+	if !found {
+		t.Fatal("reopened preset lost its repair setting")
+	}
+	a.closeSettings(a.panel)
+	cfg, err := a.config.Selection.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode                   string
+		provider               string
+		preset, detect, repair bool
+	}{
+		{cleanupDetect, pipeline.ProviderLocal, true, true, true},
+		{cleanupDetect, pipeline.ProviderLocal, false, true, false},
+		{cleanupDetect, pipeline.ProviderOpenRouter, false, true, false},
+		{cleanupOff, pipeline.ProviderLocal, true, false, false},
+		{cleanupRepair, pipeline.ProviderLocal, false, true, true},
+		{cleanupRepair, pipeline.ProviderOpenRouter, false, true, true},
+	} {
+		c := a.config
+		c.CleanupMode = tc.mode
+		job := pipeline.Config{Provider: tc.provider}
+		if tc.preset {
+			job = cfg
+		}
+		c.applyAdvanced(&job)
+		if job.RepairResidue != tc.repair || job.DetectResidue != tc.detect || job.ResidueScripts != "auto" {
+			t.Errorf("%+v got detect=%t repair=%t scripts=%q", tc, job.DetectResidue, job.RepairResidue, job.ResidueScripts)
+		}
+	}
+}
