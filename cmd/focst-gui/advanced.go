@@ -18,6 +18,7 @@ import (
 
 func (c *AppConfig) loadOptions(p fyne.Preferences) {
 	c.CloudGlossary = p.BoolWithFallback("CloudGlossary", true)
+	c.LocalGlossary = p.Bool("LocalGlossary")
 	c.ReviewGlossary = p.Bool("ReviewGlossary")
 	c.CleanupMode = p.String("CleanupMode")
 	if c.CleanupMode != cleanupOff && c.CleanupMode != cleanupRepair {
@@ -43,6 +44,7 @@ func (c *AppConfig) loadOptions(p fyne.Preferences) {
 
 func (c AppConfig) saveOptions(p fyne.Preferences) {
 	p.SetBool("CloudGlossary", c.CloudGlossary)
+	p.SetBool("LocalGlossary", c.LocalGlossary)
 	p.SetBool("ReviewGlossary", c.ReviewGlossary)
 	p.SetString("CleanupMode", c.CleanupMode)
 	p.SetString("CleanupScripts", c.CleanupScripts)
@@ -56,26 +58,36 @@ func (c AppConfig) saveOptions(p fyne.Preferences) {
 	p.SetString("NamesModel", c.NamesModel)
 }
 
+func (c AppConfig) glossaryDefault(local bool) bool {
+	if local {
+		return c.LocalGlossary
+	}
+	return c.CloudGlossary
+}
+
 func (c AppConfig) applyAdvanced(cfg *pipeline.Config) {
-	cfg.AutoGlossary = cfg.Provider != pipeline.ProviderLocal && c.CloudGlossary
+	cfg.AutoGlossary = c.glossaryDefault(cfg.Provider == pipeline.ProviderLocal)
 	cfg.DetectResidue = c.CleanupMode != cleanupOff
-	cfg.RepairResidue = c.CleanupMode == cleanupRepair ||
-		(c.CleanupMode == cleanupDetect && cfg.Provider == pipeline.ProviderLocal && cfg.RepairResidue)
+	cfg.RepairResidue = c.CleanupMode == cleanupRepair
 	cfg.ResidueScripts = c.CleanupScripts
 	if cfg.ResidueScripts == "" {
 		cfg.ResidueScripts = "auto"
+	}
+	cfg.ChunkSize, cfg.ContextSize = c.ChunkSize, c.ContextSize
+	cfg.SentenceAwareChunks = !c.FixedChunks
+	cfg.MinChunkSize, cfg.MaxChunkSize = c.MinCues, c.MaxCues
+	cfg.TranslationRetryAttempts = c.Attempts
+	cfg.TranslationTimeout = time.Duration(c.TimeoutSeconds) * time.Second
+	cfg.NoPreprocess, cfg.NoLangPreprocess = c.NoPreprocess, c.NoLangPreprocess
+	cfg.NoPostprocess, cfg.NoLangPostprocess = c.NoPostprocess, c.NoLangPostprocess
+	cfg.ApplyPresetOverrides()
+	if !cfg.SentenceAwareChunks {
+		cfg.MinChunkSize, cfg.MaxChunkSize = 0, 0
 	}
 	if cfg.DetectResidue && c.SaveCleanupReport {
 		cfg.AutoResidueReport = true
 		cfg.ResidueReportPath = cfg.OutputPath + ".cleanup.md"
 	}
-	cfg.ChunkSize, cfg.ContextSize = c.ChunkSize, c.ContextSize
-	cfg.SentenceAwareChunks = !c.FixedChunks
-	if !c.FixedChunks {
-		cfg.MinChunkSize, cfg.MaxChunkSize = c.MinCues, c.MaxCues
-	}
-	cfg.TranslationRetryAttempts = c.Attempts
-	cfg.TranslationTimeout = time.Duration(c.TimeoutSeconds) * time.Second
 }
 
 func number(label, text string, lo, hi int, optional bool) (int, error) {

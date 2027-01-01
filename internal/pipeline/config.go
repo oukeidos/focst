@@ -15,6 +15,7 @@ import (
 	"github.com/oukeidos/focst/internal/openrouter"
 	"github.com/oukeidos/focst/internal/residue"
 	"github.com/oukeidos/focst/internal/translator"
+	"github.com/oukeidos/focst/internal/userconfig"
 )
 
 // Config holds all configuration required for running a translation or repair session.
@@ -28,10 +29,11 @@ type Config struct {
 	OutputPath string
 	LogPath    string // Optional: for JSONL logs in CLI or specific log file in GUI
 
-	Instructions string
-	PromptCPL    bool
-	LlamaServer  llamaserver.LaunchConfig
-	LlamaManager llamaserver.Manager
+	PresetOverrides userconfig.TranslationOverrides
+	Instructions    string
+	PromptCPL       bool
+	LlamaServer     llamaserver.LaunchConfig
+	LlamaManager    llamaserver.Manager
 	// Provider configuration
 	Provider            string
 	BaseURL             string

@@ -447,3 +447,73 @@ func TestLocalPresetLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNamedCloudOverrides(t *testing.T) {
+	app := guiFixture(t)
+	saved := pipeline.SavedPresets{}
+	original := pipeline.CloudPresets()[0].Choice()
+	for _, name := range []string{"First", "Second"} {
+		if err := saved.Change("", name, original); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := newFocstApp(app.NewWindow("FoCST"))
+	a.showSettingsWindow()
+	defer a.closeSettings(a.panel)
+	view := a.panel.content
+	picker := widgets[*settingSelect](view)[0]
+	box := widgets[*widget.Accordion](view)[0]
+	if box.Visible() {
+		t.Fatal("built-in presets must not be editable")
+	}
+	picker.SetSelected("First")
+	if !box.Visible() {
+		t.Fatal("missing custom overrides")
+	}
+	box.Open(0)
+	detail := box.Items[0].Detail
+	toggles := widgets[*settingSelect](detail)
+	if toggles[0].Selected != "Use global (On)" {
+		t.Fatal(toggles[0].Selected)
+	}
+	toggles[0].SetSelected("Off")
+	toggles[1].SetSelected(cleanupOff)
+	toggles[2].SetSelected("Off")
+	toggles[3].SetSelected("Off")
+	toggles[6].SetSelected("Off")
+	ctx := widgets[*settingEntry](detail)[1]
+	ctx.SetText("0")
+	ctx.OnSubmitted("0")
+	picker.SetSelected("Second")
+	if box.Items[0].Title != "Translation overrides (0)" || ctx.Text != "" {
+		t.Fatal("overrides leaked to another preset")
+	}
+	picker.SetSelected("First")
+	if box.Items[0].Title != "Translation overrides (6)" || ctx.Text != "0" {
+		t.Fatal("overrides lost")
+	}
+	s := loadSelection(app.Preferences())
+	cfg, err := s.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.config.CleanupMode = cleanupRepair
+	a.config.SaveCleanupReport = true
+	a.config.applyAdvanced(&cfg)
+	if cfg.AutoGlossary || cfg.SentenceAwareChunks || !cfg.NoPreprocess || !cfg.NoLangPostprocess || cfg.ContextSize != 0 || cfg.DetectResidue || cfg.RepairResidue || cfg.AutoResidueReport {
+		t.Fatal("cloud overrides not applied")
+	}
+	saved, err = pipeline.LoadSavedPresets()
+	if err != nil || saved["Second"] != original || saved["First"] != s.Cloud {
+		t.Fatal(saved, err)
+	}
+	press(t, detail, "Reset all to global")
+	saved, err = pipeline.LoadSavedPresets()
+	if err != nil || saved["First"] != original {
+		t.Fatal(saved, err)
+	}
+	picker.SetSelected("GPT-6 Luna")
+	if box.Visible() {
+		t.Fatal("overrides visible on built-in preset")
+	}
+}

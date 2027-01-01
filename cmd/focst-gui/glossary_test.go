@@ -28,15 +28,20 @@ func TestCloudGlossarySettings(t *testing.T) {
 			t.Error(provider)
 		}
 	}
+	local := checks[2]
+	if local.Checked {
+		t.Fatal("local glossary should default to off")
+	}
+	local.SetChecked(true)
 	review.SetChecked(true)
 	auto.SetChecked(false)
 	var reload AppConfig
 	reload.loadOptions(app.Preferences())
-	if !review.Disabled() || reload.CloudGlossary || !reload.ReviewGlossary {
+	if !review.Disabled() || reload.CloudGlossary || !reload.ReviewGlossary || !reload.LocalGlossary {
 		t.Fatal("settings lost")
 	}
 	press(t, p.content, "Reset defaults")
-	if !auto.Checked || review.Checked || review.Disabled() {
+	if !auto.Checked || local.Checked || review.Checked || review.Disabled() {
 		t.Fatal("did not reset")
 	}
 	a.closeSettings(p)

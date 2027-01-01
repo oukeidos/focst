@@ -194,11 +194,9 @@ func (a *focstApp) startTranslation(input string) {
 	cfg.OutputPath = srt.GenerateOutputPath(input, target.Code)
 	cfg.SourceLang, cfg.TargetLang = c.SourceLang, c.TargetLang
 	c.applyAdvanced(&cfg)
-	if cfg.AutoGlossary && c.ReviewGlossary {
+	if cfg.Provider != pipeline.ProviderLocal && cfg.AutoGlossary && c.ReviewGlossary {
 		cfg.ReviewGlossary = a.reviewGlossary
 	}
-	cfg.NoPreprocess, cfg.NoLangPreprocess = c.NoPreprocess, c.NoLangPreprocess
-	cfg.NoPostprocess, cfg.NoLangPostprocess = c.NoPostprocess, c.NoLangPostprocess
 	cfg.NamesMapping = maps.Clone(c.NamesMapping)
 	a.withKey(cfg.Provider, filepath.Base(input), func(key string) {
 		cfg.APIKey = key

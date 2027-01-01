@@ -19,10 +19,14 @@ type CloudChoice struct {
 	Concurrency, MaxTokens int
 	PromptCPL              bool
 	PresetLevel            bool
+	Overrides              userconfig.TranslationOverrides `json:",omitzero"`
 }
 
 func (c CloudChoice) Config() (Config, error) {
-	cfg := Config{Provider: c.Provider, Model: strings.TrimSpace(c.Model), Concurrency: c.Concurrency, MaxTokens: c.MaxTokens, PromptCPL: c.PromptCPL}
+	if err := c.Overrides.Validate(); err != nil {
+		return Config{}, err
+	}
+	cfg := Config{PresetOverrides: c.Overrides, Provider: c.Provider, Model: strings.TrimSpace(c.Model), Concurrency: c.Concurrency, MaxTokens: c.MaxTokens, PromptCPL: c.PromptCPL}
 	switch c.Provider {
 	case ProviderGemini:
 		cfg.GeminiThinkingLevel = c.Level

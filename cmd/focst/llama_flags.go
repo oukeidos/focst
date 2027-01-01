@@ -208,6 +208,6 @@ func profileSettings(cmd *cobra.Command, o *modeOptions) (pipeline.Config, error
 	}
 	return pipeline.Config{
 		Provider: pipeline.ProviderLocal, Model: l.ModelAlias, LlamaServer: *l, BaseURL: l.BaseURL,
-		MaxTokens: p.MaxTokens, Concurrency: p.Concurrency, RepairResidue: p.RepairResidue,
+		MaxTokens: p.MaxTokens, Concurrency: p.Concurrency, PresetOverrides: p.Overrides,
 	}, nil
 }

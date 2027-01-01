@@ -76,31 +76,80 @@ func applyTranslationLimits(cmd *cobra.Command, opts *translateOptions, cfg *pip
 	}
 }
 
-func applyResidueOptions(cmd *cobra.Command, opts *translateOptions, cfg *pipeline.Config) error {
+const (
+	defaultChunkSize   = 100
+	defaultContextSize = 5
+)
+
+// Start with CLI defaults. Only explicit flags take precedence over a preset,
+// including false, zero and sub-second timeouts.
+func applyTranslationOptions(cmd *cobra.Command, opts *translateOptions, cfg *pipeline.Config) error {
+	cfg.ChunkSize, cfg.ContextSize = defaultChunkSize, defaultContextSize
+	cfg.SentenceAwareChunks = true
+	cfg.AutoGlossary = cfg.Provider != pipeline.ProviderLocal
+	cfg.DetectResidue = true
+	cfg.ApplyPresetOverrides()
+	if flagChanged(cmd, "chunk-size") {
+		cfg.ChunkSize = opts.chunkSize
+	}
+	if flagChanged(cmd, "context-size") {
+		cfg.ContextSize = opts.contextSize
+	}
+	if flagChanged(cmd, "min-chunk-size") {
+		cfg.MinChunkSize = opts.minChunkSize
+	}
+	if flagChanged(cmd, "max-chunk-size") {
+		cfg.MaxChunkSize = opts.maxChunkSize
+	}
+	if flagChanged(cmd, "no-sentence-aware-chunks") {
+		cfg.SentenceAwareChunks = !opts.noSentenceAwareChunks
+	}
+	cfg.ChunkBoundaryPlanner = opts.chunkBoundaryPlanner
+	if cfg.ChunkBoundaryPlanner == pipeline.ChunkBoundaryPlannerOff {
+		cfg.SentenceAwareChunks = false
+	}
+	if flagChanged(cmd, "translation-timeout") {
+		cfg.TranslationTimeout = opts.translationTimeout
+	}
+	if flagChanged(cmd, "translation-retry-attempts") {
+		cfg.TranslationRetryAttempts = opts.translationRetryAttempts
+	}
+	if flagChanged(cmd, "no-preprocess") {
+		cfg.NoPreprocess = opts.noPreprocess
+	}
+	if flagChanged(cmd, "no-postprocess") {
+		cfg.NoPostprocess = opts.noPostprocess
+	}
+	if flagChanged(cmd, "no-lang-preprocess") {
+		cfg.NoLangPreprocess = opts.noLangPreprocess
+	}
+	if flagChanged(cmd, "no-lang-postprocess") {
+		cfg.NoLangPostprocess = opts.noLangPostprocess
+	}
+	cfg.SaveGlossaryPath = opts.saveGlossaryPath
+	cfg.GlossaryPath = opts.glossaryFilePath
+	cfg.WindowedGlossary = windowedGlossary(cmd, cfg.Provider)
+	if flagChanged(cmd, "auto-glossary") {
+		cfg.AutoGlossary = opts.autoGlossary
+	} else if cfg.GlossaryPath != "" {
+		cfg.AutoGlossary = false
+	}
+	if opts.reviewGlossary {
+		cfg.ReviewGlossary = reviewGlossary
+	}
 	if !opts.detectResidue && (opts.repairResidue || flagChanged(cmd, "residue-scripts")) {
 		return fmt.Errorf("cannot combine --detect-residue=false with repair or writing system selection")
 	}
-	cfg.DetectResidue = opts.detectResidue
-	if !opts.detectResidue || flagChanged(cmd, "repair-residue") {
+	if flagChanged(cmd, "detect-residue") || flagChanged(cmd, "repair-residue") || flagChanged(cmd, "residue-scripts") {
+		cfg.DetectResidue = opts.detectResidue
+	}
+	if !cfg.DetectResidue || flagChanged(cmd, "repair-residue") {
 		cfg.RepairResidue = opts.repairResidue
 	}
 	cfg.ResidueScripts = opts.residueScripts
 	cfg.SaveResidueCandidatesPath = opts.saveResidueCandidatesPath
 	cfg.ResidueReportPath = opts.residueReportPath
 	return nil
-}
-
-func applyGlossaryOptions(cmd *cobra.Command, opts *translateOptions, cfg *pipeline.Config) {
-	cfg.SaveGlossaryPath = opts.saveGlossaryPath
-	cfg.GlossaryPath = opts.glossaryFilePath
-	cfg.WindowedGlossary = windowedGlossary(cmd, cfg.Provider)
-	cfg.AutoGlossary = opts.autoGlossary
-	if !flagChanged(cmd, "auto-glossary") {
-		cfg.AutoGlossary = cfg.Provider != pipeline.ProviderLocal && cfg.GlossaryPath == ""
-	}
-	if opts.reviewGlossary {
-		cfg.ReviewGlossary = reviewGlossary
-	}
 }
 
 func newTranslateCmd() *cobra.Command {
@@ -160,8 +209,8 @@ func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().DurationVar(&opts.translationRetryBaseBackoff, "translation-retry-base-delay", 0, "Base retry delay for translation (0 uses 2s)")
 	cmd.Flags().DurationVar(&opts.translationRetryMaxBackoff, "translation-retry-max-delay", 0, "Maximum retry delay for translation (0 uses 60s)")
 	cmd.Flags().DurationVar(&opts.translationRetryJitter, "translation-retry-jitter", 0, "Maximum jitter for translation retries (0 uses 1s)")
-	cmd.Flags().IntVar(&opts.chunkSize, "chunk-size", 100, "Number of segments per chunk")
-	cmd.Flags().IntVar(&opts.contextSize, "context-size", 5, "Number of context segments before/after")
+	cmd.Flags().IntVar(&opts.chunkSize, "chunk-size", defaultChunkSize, "Number of segments per chunk")
+	cmd.Flags().IntVar(&opts.contextSize, "context-size", defaultContextSize, "Number of context segments before/after")
 	cmd.Flags().IntVar(&opts.concurrency, "concurrency", 7, "Concurrent requests (1-20, 7 for cloud, 1 for local)")
 	cmd.Flags().BoolVar(&opts.promptCPL, "prompt-cpl", false, "Ask the model to respect the target language character limit per line")
 	cmd.Flags().BoolVar(&opts.noSentenceAwareChunks, "no-sentence-aware-chunks", false, "Use exact fixed-size chunks without sentence-aware boundary planning")
@@ -179,7 +228,7 @@ func addTranslateFlags(cmd *cobra.Command, opts *translateOptions) {
 	cmd.Flags().IntVar(&opts.glossaryRuns, "glossary-runs", 3, "Use windowed extraction with this many runs per window")
 	cmd.Flags().IntVar(&opts.glossaryWindowChunks, "glossary-window-chunks", 3, "Use windowed extraction with this many chunks per window")
 	cmd.Flags().BoolVar(&opts.detectResidue, "detect-residue", true, "Check translated cues offline for untranslated text (use --detect-residue=false to disable)")
-	cmd.Flags().BoolVar(&opts.repairResidue, "repair-residue", false, "Repair detected source text after translation (use --repair-residue=false to override a local preset)")
+	cmd.Flags().BoolVar(&opts.repairResidue, "repair-residue", false, "Repair detected source text after translation (use --repair-residue=false to override a preset)")
 	cmd.Flags().StringVar(&opts.residueScripts, "residue-scripts", "auto", "Unicode scripts to scan for source residue, comma-separated, or auto")
 	cmd.Flags().StringVar(&opts.saveResidueCandidatesPath, "save-residue-candidates", "", "Path to save detected residue candidates JSON")
 	cmd.Flags().StringVar(&opts.residueReportPath, "residue-report", "", "Path to save the residue check or repair Markdown report")
@@ -228,36 +277,23 @@ func runTranslate(cmd *cobra.Command, args []string, opts *translateOptions) err
 	cfg.InputPath = args[0]
 	cfg.OutputPath = args[1]
 	cfg.LogPath = opts.logFilePath
-	cfg.TranslationTimeout = opts.translationTimeout
-	cfg.TranslationRetryAttempts = opts.translationRetryAttempts
 	cfg.TranslationRetryBaseBackoff = opts.translationRetryBaseBackoff
 	cfg.TranslationRetryMaxBackoff = opts.translationRetryMaxBackoff
 	cfg.TranslationRetryJitter = opts.translationRetryJitter
-	cfg.ChunkSize = opts.chunkSize
-	cfg.ContextSize = opts.contextSize
-	cfg.SentenceAwareChunks = !opts.noSentenceAwareChunks && opts.chunkBoundaryPlanner != pipeline.ChunkBoundaryPlannerOff
-	cfg.MinChunkSize = opts.minChunkSize
-	cfg.MaxChunkSize = opts.maxChunkSize
-	cfg.ChunkBoundaryPlanner = opts.chunkBoundaryPlanner
-	cfg.NoPreprocess = opts.noPreprocess
-	cfg.NoPostprocess = opts.noPostprocess
-	cfg.NoLangPreprocess = opts.noLangPreprocess
-	cfg.NoLangPostprocess = opts.noLangPostprocess
 	cfg.Overwrite = opts.yes
 	cfg.SourceLang = opts.sourceLangCode
 	cfg.TargetLang = opts.targetLangCode
 	cfg.NamesMapping = nameMapping
 	cfg.NamesPath = opts.namesPath
-	applyGlossaryOptions(cmd, opts, &cfg)
+	if err := applyTranslationOptions(cmd, opts, &cfg); err != nil {
+		return err
+	}
 	if opts.reviewGlossary && !isTerminal(int(os.Stdin.Fd())) {
 		return fmt.Errorf("--review-glossary requires an interactive terminal")
 	}
 	cfg.GlossaryArtifactsDir = opts.glossaryArtifactsDir
 	cfg.GlossaryRuns = opts.glossaryRuns
 	cfg.GlossaryWindowChunks = opts.glossaryWindowChunks
-	if err := applyResidueOptions(cmd, opts, &cfg); err != nil {
-		return err
-	}
 	cfg.OnProgress = func(p translator.TranslationProgress) {
 		switch p.State {
 		case translator.StateCompleted:

@@ -12,11 +12,11 @@ import (
 )
 
 func TestAppearanceVariants(t *testing.T) {
-	guiFixture(t)
+	app := guiFixture(t)
 	for _, mode := range []string{systemTheme, lightTheme, darkTheme} {
 		th := orbitTheme{Theme: theme.DefaultTheme(), mode: mode}
-		for _, v := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark} {
-			dark := mode == darkTheme || mode == systemTheme && v == theme.VariantDark
+		for _, v := range []fyne.ThemeVariant{theme.VariantLight, theme.VariantDark, app.Settings().ThemeVariant()} {
+			dark := mode == darkTheme || mode == systemTheme && v != theme.VariantLight
 			bg := color.NRGBAModel.Convert(th.Color(theme.ColorNameBackground, v)).(color.NRGBA)
 			fg := color.NRGBAModel.Convert(th.Color(theme.ColorNameForeground, v)).(color.NRGBA)
 			if (bg.R < 128) != dark || (fg.R > 128) != dark {

@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Added **Repair detected text for this preset** to local presets. The GUI and CLI can now repair untranslated text for selected local models while other presets and cloud translations keep their existing cleanup settings.
+- Added **Translation overrides** to saved local and cloud presets. Customize automatic glossaries, chunking, context, retries, timeouts, subtitle processing and source text cleanup. Each setting inherits its default until you override it. The CLI honors saved overrides unless you pass an explicit flag. Local presets with automatic repair enabled keep **Detect and repair**.
+- **Advanced** now has separate defaults for local and cloud glossaries. Local glossary generation remains off by default.
+- Fixed low-contrast text caused by mixing light and dark colors when the system reports no theme preference.
 
 ## [0.3.2] - 2027-01-01
 

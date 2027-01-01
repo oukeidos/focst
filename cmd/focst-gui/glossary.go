@@ -16,6 +16,8 @@ import (
 func (a *focstApp) glossarySettings(resetting *bool) (fyne.CanvasObject, func()) {
 	c := &a.config
 	auto, review := check("Automatic glossary", nil), check("Review before translation", nil)
+	local := check("Automatic glossary", nil)
+	local.SetChecked(c.LocalGlossary)
 	auto.SetChecked(c.CloudGlossary)
 	review.SetChecked(c.ReviewGlossary)
 	update := func() {
@@ -24,7 +26,7 @@ func (a *focstApp) glossarySettings(resetting *bool) (fyne.CanvasObject, func())
 		} else {
 			review.Disable()
 		}
-		c.CloudGlossary, c.ReviewGlossary = auto.Checked, review.Checked
+		c.CloudGlossary, c.LocalGlossary, c.ReviewGlossary = auto.Checked, local.Checked, review.Checked
 	}
 	update()
 	changed := func(bool) {
@@ -33,10 +35,11 @@ func (a *focstApp) glossarySettings(resetting *bool) (fyne.CanvasObject, func())
 			a.saveConfig()
 		}
 	}
-	auto.OnChanged, review.OnChanged = changed, changed
+	auto.OnChanged, review.OnChanged, local.OnChanged = changed, changed, changed
 	return stack(2, bold("Cloud glossary"), columns(auto, review),
-			caption("Send the full subtitle text to the translation model once to keep names and terms consistent. This adds time and cost. If generation fails, translation continues.")),
-		func() { auto.SetChecked(true); review.SetChecked(false) }
+			caption("Send the full subtitle text to the translation model once to keep names and terms consistent. This adds time and cost. If generation fails, translation continues."),
+			widget.NewSeparator(), columns(bold("Local glossary"), local), caption("Extract terms in several passes over groups of subtitle chunks. This adds local processing time.")),
+		func() { auto.SetChecked(true); local.SetChecked(false); review.SetChecked(false) }
 }
 
 // The worker waits for an explicit choice or job cancellation. Only the UI

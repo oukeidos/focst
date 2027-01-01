@@ -719,7 +719,7 @@ func TestLocalPresetResidueRepair(t *testing.T) {
 	p := llamaserver.DefaultProfile()
 	p.Launch.Mode = llamaserver.ModeExternal
 	profiles := llamaserver.Profiles{"plain": p}
-	p.RepairResidue = true
+	p.Overrides.Cleanup = userconfig.CleanupRepair
 	profiles["repair"] = p
 	if err := llamaserver.SaveProfiles(profiles); err != nil {
 		t.Fatal(err)
@@ -749,11 +749,61 @@ func TestLocalPresetResidueRepair(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := applyResidueOptions(cmd, &opts, &cfg); err != nil {
+		if err := applyTranslationOptions(cmd, &opts, &cfg); err != nil {
 			t.Fatal(err)
 		}
 		if cfg.DetectResidue != tc.detect || cfg.RepairResidue != tc.repair || cfg.ResidueScripts != "auto" {
 			t.Errorf("%v got detect=%t repair=%t scripts=%q", args, cfg.DetectResidue, cfg.RepairResidue, cfg.ResidueScripts)
+		}
+	}
+}
+
+func TestTranslationPresetOverridesAndExplicitFlags(t *testing.T) {
+	isolateCLI(t)
+	o := userconfig.TranslationOverrides{
+		AutoGlossary: userconfig.Explicit(false), Cleanup: userconfig.CleanupOff,
+		ChunkSize: userconfig.Explicit(78), ContextSize: userconfig.Explicit(0), SentenceAware: userconfig.Explicit(false),
+		Attempts: userconfig.Explicit(4), TimeoutSeconds: userconfig.Explicit(20),
+		Preprocess: userconfig.Explicit(false), Postprocess: userconfig.Explicit(false),
+		LangPreprocess: userconfig.Explicit(false), LangPostprocess: userconfig.Explicit(false),
+	}
+	choice := pipeline.CloudPresets()[0].Choice()
+	choice.Overrides = o
+	if err := (pipeline.SavedPresets{}).Change("", "cloud", choice); err != nil {
+		t.Fatal(err)
+	}
+	p := llamaserver.DefaultProfile()
+	p.Launch.Mode = llamaserver.ModeExternal
+	p.Overrides = o
+	if err := llamaserver.SaveProfiles(llamaserver.Profiles{"local": p}); err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--preset=cloud", "--local-preset=local"} {
+		resolve := func(args ...string) pipeline.Config {
+			t.Helper()
+			cmd := newRootCmd()
+			var opts translateOptions
+			cmd.ResetFlags()
+			addTranslateFlags(cmd, &opts)
+			if err := cmd.ParseFlags(append([]string{flag}, args...)); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := modeSettings(cmd, &opts.modeOptions, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := applyTranslationOptions(cmd, &opts, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			return cfg
+		}
+		c := resolve()
+		if c.ChunkSize != 78 || c.ContextSize != 0 || c.SentenceAwareChunks || c.AutoGlossary || c.DetectResidue || c.TranslationRetryAttempts != 4 || c.TranslationTimeout != 20*time.Second || !c.NoPreprocess || !c.NoPostprocess || !c.NoLangPreprocess || !c.NoLangPostprocess {
+			t.Fatal("ignored preset", flag)
+		}
+		c = resolve("--chunk-size=40", "--context-size=4", "--no-sentence-aware-chunks=false", "--auto-glossary", "--repair-residue", "--no-preprocess=false", "--no-postprocess=false", "--no-lang-preprocess=false", "--no-lang-postprocess=false", "--translation-timeout=250ms", "--translation-retry-attempts=0")
+		if c.ChunkSize != 40 || c.ContextSize != 4 || !c.SentenceAwareChunks || !c.AutoGlossary || !c.DetectResidue || !c.RepairResidue || c.TranslationRetryAttempts != 0 || c.TranslationTimeout != 250*time.Millisecond || c.NoPreprocess || c.NoPostprocess || c.NoLangPreprocess || c.NoLangPostprocess {
+			t.Fatal("ignored explicit flags", flag)
 		}
 	}
 }

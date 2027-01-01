@@ -21,7 +21,25 @@ type Profile struct {
 	Launch                 LaunchConfig
 	Concurrency, MaxTokens int
 	StayLoaded             bool
-	RepairResidue          bool `json:",omitempty"`
+	Overrides              userconfig.TranslationOverrides `json:",omitzero"`
+}
+
+// Read the earlier local-only repair switch without rewriting a user's file.
+// The next explicit save persists just the new representation.
+func (p *Profile) UnmarshalJSON(data []byte) error {
+	type plain Profile
+	var stored struct {
+		plain
+		RepairResidue bool
+	}
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return err
+	}
+	*p = Profile(stored.plain)
+	if stored.RepairResidue && p.Overrides.Cleanup == "" {
+		p.Overrides.Cleanup = userconfig.CleanupRepair
+	}
+	return nil
 }
 
 func DefaultProfile() Profile {
@@ -37,6 +55,9 @@ func ValidateURL(s string) error {
 }
 
 func (p Profile) Validate() error {
+	if err := p.Overrides.Validate(); err != nil {
+		return err
+	}
 	l := p.Launch
 	if p.MaxTokens <= 0 || p.Concurrency < 1 || p.Concurrency > 20 || strings.TrimSpace(l.ModelAlias) == "" {
 		return fmt.Errorf("enter a model ID, a positive output limit and 1–20 concurrent requests")

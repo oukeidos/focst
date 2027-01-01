@@ -27,7 +27,9 @@ func TestGlossaryOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := pipeline.Config{Provider: tc.mode}
-		applyGlossaryOptions(cmd, &opts, &cfg)
+		if err := applyTranslationOptions(cmd, &opts, &cfg); err != nil {
+			t.Fatal(err)
+		}
 		if cfg.AutoGlossary != tc.auto || (cfg.ReviewGlossary != nil) != tc.review || cfg.WindowedGlossary != tc.windowed {
 			t.Error(tc)
 		}

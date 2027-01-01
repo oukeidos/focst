@@ -49,7 +49,7 @@ func (a *focstApp) cleanupSettings(p *settingsPanel, resetting *bool) (fyne.Canv
 		if mode.Selected == cleanupOff {
 			scripts.Disable()
 			save.Disable()
-			note.SetText("Skip the final check for untranslated text.")
+			note.SetText("Skip the final check unless the selected preset overrides this default.")
 			return
 		}
 		scripts.Enable()
@@ -62,9 +62,9 @@ func (a *focstApp) cleanupSettings(p *settingsPanel, resetting *bool) (fyne.Canv
 			help.SetText("Automatically check writing systems that are common in the source and rare in the translation.")
 		}
 		if mode.Selected == cleanupRepair {
-			note.SetText("Each match sends the cue and its neighbors to the selected model. Cloud requests may cost extra. Intentional text can also match.")
+			note.SetText("Unless overridden by a preset, each match sends the cue and its neighbors to the selected model. Cloud requests may cost extra. Intentional text can also match.")
 		} else {
-			note.SetText("Check for untranslated text offline. Local presets with repair enabled send one extra request per match to the selected server.")
+			note.SetText("Check for untranslated text offline. A custom preset can override this default.")
 		}
 	}
 	persist := func() {

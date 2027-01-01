@@ -117,6 +117,7 @@ type settingsPanel struct {
 	pages                                        map[string]fyne.CanvasObject
 	nav                                          *switcher
 	groups                                       []*autoFields
+	refreshOverrides                             []func()
 	updateNames                                  func()
 	updateLayout, refreshKeys, refreshAppearance func()
 }
@@ -132,6 +133,9 @@ func (p *settingsPanel) show(name string) {
 	}
 	if name == "Translation" {
 		p.updateLayout()
+		for _, refresh := range p.refreshOverrides {
+			refresh()
+		}
 	}
 	p.content.RemoveAll()
 	p.content.Add(p.pages[name])

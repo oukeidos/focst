@@ -24,7 +24,9 @@ func (t orbitTheme) Color(n fyne.ThemeColorName, v fyne.ThemeVariant) color.Colo
 	case darkTheme:
 		v = theme.VariantDark
 	}
-	dark := v == theme.VariantDark
+	// Fyne falls back to its dark palette for an unspecified variant.
+	// Use the same fallback for the window background and accent colors.
+	dark := v != theme.VariantLight
 	switch n {
 	case theme.ColorNameForegroundOnPrimary:
 		if dark {

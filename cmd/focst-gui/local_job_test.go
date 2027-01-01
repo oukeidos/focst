@@ -249,60 +249,76 @@ func TestSaveErrorTakesPrecedenceOverStop(t *testing.T) {
 	}
 }
 
-func TestLocalPresetResidueRepair(t *testing.T) {
+func translationOverrides(t *testing.T, view fyne.CanvasObject) *widget.AccordionItem {
+	t.Helper()
+	for _, box := range widgets[*widget.Accordion](view) {
+		if strings.HasPrefix(box.Items[0].Title, "Translation overrides") {
+			return box.Items[0]
+		}
+	}
+	t.Fatal("missing overrides")
+	return nil
+}
+
+func TestLocalPresetOverrides(t *testing.T) {
 	a := externalApp(t, "http://127.0.0.1:1234/v1")
 	a.showSettingsWindow()
-	var repair *settingCheck
-	for _, c := range widgets[*settingCheck](a.panel.content) {
-		if c.Text == "Repair detected text for this preset" {
-			repair = c
-		}
+	p := a.panel
+	box := translationOverrides(t, p.content)
+	selects := widgets[*settingSelect](box.Detail)
+	fields := widgets[*settingEntry](box.Detail)
+	if box.Open || box.Title != "Translation overrides (0)" || selects[0].Selected != "Use global (Off)" || selects[1].Selected != "Use global (Detect only)" {
+		t.Fatal(box.Title, selects[0].Selected, selects[1].Selected)
 	}
-	if repair == nil || repair.Checked {
-		t.Fatal("local repair should be available and off by default")
+	selects[1].SetSelected(cleanupRepair)
+	selects[0].SetSelected("On")
+	fields[1].SetText("0")
+	fields[0].SetText("50")
+	fields[2].SetText("60")
+	if p.flush() {
+		t.Fatal("accepted incompatible chunk bounds")
 	}
-	repair.SetChecked(true)
-	a.closeSettings(a.panel)
+	fields[2].SetText("40")
+	fields[5].SetText("0")
+	if !p.flush() || box.Title != "Translation overrides (6)" {
+		t.Fatal(box.Title)
+	}
+	p.selectPage("Advanced")
+	globals := widgets[*settingEntry](p.content)
+	globals[4].SetText("6")
+	globals[5].SetText("30")
+	p.selectPage("Translation")
+	if fields[4].PlaceHolder != "Use global (6)" || fields[5].Text != "0" {
+		t.Fatal("global refresh changed preset")
+	}
+	a.closeSettings(p)
 	saved, err := llamaserver.LoadProfiles()
-	if err != nil || !saved["Local"].RepairResidue || a.config.CleanupMode != cleanupDetect {
-		t.Fatal("repair must be saved only in the local preset", err)
+	if err != nil || saved["Local"].Overrides.Cleanup != "repair" || a.config.CleanupMode != cleanupDetect || a.config.ContextSize != 5 {
+		t.Fatal("preset changed global values", err)
 	}
+	a.loadConfig()
 	a.showSettingsWindow()
-	found := false
-	for _, c := range widgets[*settingCheck](a.panel.content) {
-		if c.Text == repair.Text {
-			found = c.Checked
-		}
+	box = translationOverrides(t, a.panel.content)
+	if box.Title != "Translation overrides (6)" || widgets[*settingSelect](box.Detail)[1].Selected != cleanupRepair {
+		t.Fatal(box.Title)
 	}
-	if !found {
-		t.Fatal("reopened preset lost its repair setting")
-	}
-	a.closeSettings(a.panel)
+	a.config.CleanupMode = cleanupOff
 	cfg, err := a.config.Selection.config()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		mode                   string
-		provider               string
-		preset, detect, repair bool
-	}{
-		{cleanupDetect, pipeline.ProviderLocal, true, true, true},
-		{cleanupDetect, pipeline.ProviderLocal, false, true, false},
-		{cleanupDetect, pipeline.ProviderOpenRouter, false, true, false},
-		{cleanupOff, pipeline.ProviderLocal, true, false, false},
-		{cleanupRepair, pipeline.ProviderLocal, false, true, true},
-		{cleanupRepair, pipeline.ProviderOpenRouter, false, true, true},
-	} {
-		c := a.config
-		c.CleanupMode = tc.mode
-		job := pipeline.Config{Provider: tc.provider}
-		if tc.preset {
-			job = cfg
-		}
-		c.applyAdvanced(&job)
-		if job.RepairResidue != tc.repair || job.DetectResidue != tc.detect || job.ResidueScripts != "auto" {
-			t.Errorf("%+v got detect=%t repair=%t scripts=%q", tc, job.DetectResidue, job.RepairResidue, job.ResidueScripts)
-		}
+	a.config.applyAdvanced(&cfg)
+	if !cfg.DetectResidue || !cfg.RepairResidue || !cfg.AutoGlossary || cfg.ChunkSize != 50 || cfg.MinChunkSize != 40 || cfg.ContextSize != 0 || cfg.TranslationRetryAttempts != 6 || cfg.TranslationTimeout != 0 {
+		t.Fatal("lost effective overrides")
 	}
+	press(t, box.Detail, "Reset all to global")
+	cfg, err = a.config.Selection.config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.config.applyAdvanced(&cfg)
+	if box.Title != "Translation overrides (0)" || cfg.AutoGlossary || cfg.RepairResidue || cfg.DetectResidue || cfg.ContextSize != 5 || cfg.TranslationTimeout != 30*time.Second {
+		t.Fatal("reset did not restore global values")
+	}
+	a.closeSettings(a.panel)
 }

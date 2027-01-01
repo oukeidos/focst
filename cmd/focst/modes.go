@@ -398,6 +398,7 @@ func modeSettings(cmd *cobra.Command, o *modeOptions, recorded string) (pipeline
 	}
 	if recorded == "" && (cmd.Name() == "translate" || cmd.Name() == "focst") {
 		if o.preset != "" {
+			cfg.PresetOverrides = preset.Overrides
 			cfg.Concurrency, cfg.MaxTokens, cfg.PromptCPL = preset.Concurrency, preset.MaxTokens, preset.PromptCPL
 		} else {
 			applyTranslationDefaults(cmd, &cfg)

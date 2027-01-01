@@ -108,6 +108,21 @@ For a regional adaptation, pick a specific target such as `pt-PT`. FoCST rejects
 </details>
 
 <details>
+<summary><strong>Translation overrides for custom presets</strong></summary>
+
+Set desktop defaults in **Settings → Advanced**. To change them for one model, open **Settings → Translation**, select a saved cloud or local preset and expand **Translation overrides**. For a built-in cloud model, use **Save as…** first.
+
+The number in the heading counts the settings saved for this preset. You can override automatic glossary generation, chunk sizes, sentence-aware planning, context, attempts, timeout, preprocessing, postprocessing, language rules and source text cleanup.
+
+- Choose **Use global** or clear a numeric field to inherit future changes. The control shows the current default.
+- Enter `0` for no context, no timeout or automatic minimum and maximum chunk sizes. A saved zero stays in effect when defaults change.
+- **Reset all to global** clears this preset’s translation overrides. Model and server settings stay intact.
+
+The CLI reads the same overrides with `--preset` and `--local-preset`. Unset fields use CLI defaults. Explicit flags take priority for that run. Resume keeps the settings recorded for the original job.
+
+</details>
+
+<details>
 <summary><strong>Cloud models, presets and reasoning levels</strong></summary>
 
 Click the model name in the main window to switch presets. In **Settings → Translation → Cloud**, choose **New preset…** to enter a provider and any model ID that supports the required output format.
@@ -188,7 +203,7 @@ focst translate next.srt next_ko.srt --glossary-file terms.json
 
 If generation fails, FoCST warns you and continues without the glossary. A normal `NONE` response means the model found no terms. Reuse a cloud glossary across cloud providers with the same language pair and direction. Resume reuses the saved glossary.
 
-**Local glossary.** Opt in with `--auto-glossary` or run `focst glossary extract` separately. The local method examines windows of subtitle chunks. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` also select this method on OpenRouter.
+**Local glossary.** Off by default. Enable it in **Advanced → Local glossary**, in a local preset’s **Translation overrides** or with `--auto-glossary`. You can also run `focst glossary extract` separately. The local method examines windows of subtitle chunks. Explicit `--glossary-runs`, `--glossary-window-chunks` or `--glossary-artifacts` also select this method on OpenRouter.
 
 **Names.** In **Settings → Names**, edit a dictionary or use **Extract** to search the web via OpenRouter or OpenAI. This optional search uses its own provider, requires a key and can incur charges even if you translate locally. Review the results before choosing **Use for session**, **Save as new** or **Overwrite**.
 
@@ -213,7 +228,7 @@ focst residue detect episode.srt episode_ko.srt --residue-scripts Hiragana,Katak
 
 When several fragments remain in one cue, FoCST matches them in order against the source after filtering for the selected writing systems. Each repeated fragment needs its own match.
 
-To repair text with specific local models, leave **After translation** on **Detect only** and check **Repair detected text for this preset** in each local preset you want to use. **Off** skips cleanup for all presets. **Detect and repair** enables repair for all models. The CLI honors the preset when you use `--local-preset`. Pass `--repair-residue=false` for detection only or `--detect-residue=false` to skip cleanup for that run.
+To repair text only with selected models, leave **After translation** on **Detect only**. In each saved preset, choose **Translation overrides → Source text cleanup → Detect and repair**. An explicit preset mode takes priority even when the global default is **Off**. Previously enabled local repair settings carry over automatically. In the CLI, pass `--repair-residue=false` for detection only or `--detect-residue=false` to skip cleanup for one run.
 
 **Detect and repair** or `--repair-residue` sends one extra request per flagged cue to the translation model, including neighboring dialogue. To repair an existing file, specify the scripts to scan or supply a saved candidate list with `--residue-candidates`.
 

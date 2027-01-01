@@ -29,13 +29,13 @@ type AppConfig struct {
 	NamesMapping      map[string]string
 
 	// Advanced Settings
-	CloudGlossary, ReviewGlossary            bool
-	CleanupMode, CleanupScripts              string
-	SaveCleanupReport                        bool
-	ChunkSize, ContextSize, MinCues, MaxCues int
-	FixedChunks                              bool
-	Attempts, TimeoutSeconds                 int
-	NamesProvider, NamesModel                string
+	CloudGlossary, LocalGlossary, ReviewGlossary bool
+	CleanupMode, CleanupScripts                  string
+	SaveCleanupReport                            bool
+	ChunkSize, ContextSize, MinCues, MaxCues     int
+	FixedChunks                                  bool
+	Attempts, TimeoutSeconds                     int
+	NamesProvider, NamesModel                    string
 
 	NoPreprocess        bool
 	NoPostprocess       bool
@@ -221,6 +221,9 @@ func legacyGoogleChoice(p fyne.Preferences) cloudChoice {
 
 func (s selection) config() (pipeline.Config, error) {
 	if !s.Local {
+		if s.CloudName == "" {
+			s.Cloud.Overrides = userconfig.TranslationOverrides{}
+		}
 		return s.Cloud.Config()
 	}
 	profiles, err := llamaserver.LoadProfiles()
@@ -252,6 +255,6 @@ func localConfig(name string, p llamaserver.Profile) (pipeline.Config, error) {
 	l.KeepAlive = p.StayLoaded
 	return pipeline.Config{
 		Provider: pipeline.ProviderLocal, Model: l.ModelAlias, LlamaServer: l, BaseURL: l.BaseURL,
-		MaxTokens: p.MaxTokens, Concurrency: p.Concurrency, RepairResidue: p.RepairResidue,
+		MaxTokens: p.MaxTokens, Concurrency: p.Concurrency, PresetOverrides: p.Overrides,
 	}, nil
 }

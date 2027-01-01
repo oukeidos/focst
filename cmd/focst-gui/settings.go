@@ -78,6 +78,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	level := options(nil, "")
 	limit, concurrency := field(""), field("")
 	cpl := options([]string{"Off"}, "Off")
+	overrides := a.newOverrideEditor(p, false)
 	help := caption("")
 	editing := false
 	p.updateLayout = func() {
@@ -111,6 +112,12 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 		editing = true
 		defer func() { editing = false }()
 		inheritedLevel = choice.PresetLevel
+		overrides.load(choice.Overrides)
+		if selection.CloudName == "" {
+			overrides.box.Hide()
+		} else {
+			overrides.box.Show()
+		}
 		route.SetOptions(cloudProviders())
 		route.SetSelected(providerName(choice.Provider))
 		model.SetText(choice.Model)
@@ -157,6 +164,13 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 			effort = ""
 		}
 		choice := cloudChoice{Provider: service(), Model: strings.TrimSpace(model.Text), Level: effort, Concurrency: integer(concurrency), MaxTokens: integer(limit), PromptCPL: cpl.SelectedIndex() == 1, PresetLevel: inheritedLevel && effort != ""}
+		if selection.CloudName != "" {
+			o, err := overrides.read()
+			if err != nil {
+				return err
+			}
+			choice.Overrides = o
+		}
 		cfg, err := choice.Config()
 		if err != nil {
 			return err
@@ -175,6 +189,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	}, model, limit, concurrency)
 
 	group.scope = "cloud"
+	overrides.group = group
 	menu.group = group
 	menu.pick = func(s string) {
 		choice, named := saved[s]
@@ -248,7 +263,7 @@ func (a *focstApp) cloudEditor(p *settingsPanel) fyne.CanvasObject {
 	form := stack(9, menu.build(initial), columns(labeled("Provider", route), labeled("Model ID", model)), labeled("Reasoning", level),
 		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", limit)),
 		inset(6, 4, 0, 0, widget.NewSeparator()), bold("Subtitle layout"),
-		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help, group.message)
+		columns(labeled("Characters per line", cpl), labeled("Line breaks", caption("Up to two lines, with natural breaks."))), help, overrides.box, group.message)
 	return form
 }
 
@@ -392,7 +407,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	extra.SetPlaceHolder("One argument per line")
 	auto := options(localServerModes, localServerModes[0])
 	stay := check("Keep loaded until FoCST closes", nil)
-	repair := check("Repair detected text for this preset", nil)
+	overrides := a.newOverrideEditor(panel, true)
 	mtp := check("Use MTP", nil)
 	gpu := check("Require all layers on GPU", nil)
 	reasoning := options([]string{modelDefault, "off", "on", "auto"}, modelDefault)
@@ -515,7 +530,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 			auto.SetSelectedIndex(1)
 		}
 		stay.SetChecked(p.StayLoaded)
-		repair.SetChecked(p.RepairResidue)
+		overrides.load(p.Overrides)
 		mtp.SetChecked(l.MTP)
 		gpu.SetChecked(l.GPUOnly)
 		cache.SetSelected(defaulted(l.CacheType))
@@ -528,7 +543,11 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		p.Concurrency = integer(concurrency)
 		p.MaxTokens = integer(tokens)
 		p.StayLoaded = stay.Checked
-		p.RepairResidue = repair.Checked
+		o, err := overrides.read()
+		if err != nil {
+			return p, err
+		}
+		p.Overrides = o
 		l := &p.Launch
 		l.ModelAlias = strings.TrimSpace(alias.Text)
 		l.ServerBin = strings.TrimSpace(bin.Text)
@@ -562,7 +581,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 			l.Mode = llamaserver.ModeExternal
 			l.BaseURL = strings.TrimSpace(endpoint.Text)
 		}
-		_, err := localConfig(selected, p)
+		_, err = localConfig(selected, p)
 		return p, err
 	}
 	group := panel.auto(func() error {
@@ -581,6 +600,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 		return nil
 	}, alias, bin, gguf, mtpPath, endpoint, ctx, slots, tokens, concurrency, port, timeout, layers, extra)
 	group.scope = "local"
+	overrides.group = group
 	changed := func() {
 		if !loading {
 			update()
@@ -590,7 +610,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	for _, v := range []*settingSelect{auto, reasoning, cache, flash} {
 		v.OnChanged = func(string) { changed() }
 	}
-	for _, v := range []*settingCheck{stay, mtp, gpu, repair} {
+	for _, v := range []*settingCheck{stay, mtp, gpu} {
 		v.OnChanged = func(bool) { changed() }
 	}
 	run := func(stopping bool) {
@@ -657,7 +677,7 @@ func (a *focstApp) localEditor(panel *settingsPanel, footer *fyne.Container) fyn
 	start.OnTapped = func() { run(false) }
 	stop.OnTapped = func() { run(true) }
 	form := stack(8, columns(labeled("Server", auto), labeled("Model ID", alias)), external, managed,
-		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)), repair)
+		columns(labeled("Concurrent requests", concurrency), labeled("Max output tokens", tokens)), overrides.box)
 	empty := caption("Choose a local preset or select New preset… to set up a model.")
 	display := func(id string) {
 		selected = id
